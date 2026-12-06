@@ -13,8 +13,11 @@ This document defines mandatory rules for human contributors and AI agents worki
 
 ## 3. Asset & Media Hygiene
 - **Never commit uncompressed `.wav` audio files** or **uncompressed `.png` / `.tif` source art files** to the repository.
-- Use lightweight, web-optimized formats for runtime assets (e.g., `.ogg` / `.mp3` / `.opus` for audio, `.webp` / `.ktx2` for textures, `.glb` with compression for 3D models) or procedural Three.js geometry/materials.
-- Keep raw/source art and audio files outside of Git.
+- **Standardized web-ready formats:** All committed files under `public/assets/` must use compressed formats (or use procedural Three.js geometry/materials):
+  - **3D models:** `.glb` (Draco-compressed if large)
+  - **Textures / UI:** `.webp`
+  - **Audio:** `.mp3` or `.ogg`
+- Keep raw/source art and audio files outside of Git (e.g., in `raw-assets/`, which is gitignored).
 
 ## 4. Git Workflow
 - **Always work on a feature branch and open a Pull Request (PR) for new features** (e.g., `feat/<short-name>`, `fix/<short-name>`).
