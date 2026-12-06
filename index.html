@@ -12,9 +12,17 @@
     <div id="app">
       <canvas id="game-canvas"></canvas>
 
+      <!-- Floating score / XP popups -->
+      <div id="popup-layer" aria-hidden="true"></div>
+
       <!-- Floating one-thumb virtual joystick -->
       <div id="joystick-base" aria-hidden="true">
         <div id="joystick-knob"></div>
+      </div>
+
+      <!-- Off-screen Sunstone Beacon directional pointer -->
+      <div id="beacon-arrow" class="beacon-arrow hidden" aria-hidden="true">
+        <span class="beacon-arrow-tip">▲</span>
       </div>
 
       <!-- In-game HUD -->
@@ -28,9 +36,28 @@
                 <div id="xp-fill" class="xp-fill"></div>
               </div>
             </div>
+            <div id="active-upgrades" class="active-upgrades"></div>
           </div>
 
           <div class="hud-right">
+            <div class="hud-actions">
+              <button
+                id="mute-btn"
+                type="button"
+                class="icon-btn"
+                aria-label="Mute audio"
+              >
+                🔊
+              </button>
+              <button
+                id="pause-btn"
+                type="button"
+                class="icon-btn"
+                aria-label="Pause game"
+              >
+                ⏸
+              </button>
+            </div>
             <div class="stat-pill">
               <span id="wave-label" class="stat-sub">WAVE 1</span>
               <span id="score-label" class="stat-main">0</span>
@@ -42,6 +69,8 @@
         <div id="beacon-banner" class="beacon-banner hidden">
           SUNSTONE BEACON ACTIVE
         </div>
+
+        <div id="wave-toast" class="wave-toast hidden">WAVE 1</div>
       </div>
 
       <!-- Start Screen -->
@@ -50,13 +79,13 @@
           <p class="eyebrow">3D SURVIVAL ARENA</p>
           <h1 class="game-title">Sunstone Arena</h1>
           <p class="subtitle">
-            Dodge escalating waves, collect shards to upgrade, and hold the
-            golden <strong>Sunstone Beacon</strong> for 2× fire rate &amp;
-            score.
+            Weave around sandstone pillars, watch for spawn telegraphs, and
+            charge the golden <strong>Sunstone Beacon</strong> for 2× fire rate
+            &amp; a healing shockwave.
           </p>
           <div class="controls-hint">
             <span><strong>Mobile:</strong> Drag anywhere to move</span>
-            <span><strong>Desktop:</strong> WASD / Arrows • Auto-aim</span>
+            <span><strong>Desktop:</strong> WASD / Arrows • Auto-aim • P to pause</span>
           </div>
           <button id="start-btn" type="button" class="primary-btn">
             Enter Arena
@@ -65,11 +94,28 @@
         </div>
       </div>
 
+      <!-- Pause Modal -->
+      <div id="pause-screen" class="overlay hidden">
+        <div class="panel">
+          <p class="eyebrow">PAUSED</p>
+          <h2 class="modal-title">Take a Breather</h2>
+          <div class="modal-actions">
+            <button id="resume-btn" type="button" class="primary-btn">
+              Resume
+            </button>
+            <button id="pause-restart-btn" type="button" class="secondary-btn">
+              Restart Run
+            </button>
+          </div>
+        </div>
+      </div>
+
       <!-- Level-up 3-Card Upgrade Modal -->
       <div id="upgrade-modal" class="overlay hidden">
         <div class="panel modal-panel">
           <p class="eyebrow">LEVEL UP</p>
           <h2 class="modal-title">Choose an Upgrade</h2>
+          <div id="modal-build-summary" class="modal-build-summary"></div>
           <div id="upgrade-cards" class="upgrade-cards"></div>
         </div>
       </div>

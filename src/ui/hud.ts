@@ -1,10 +1,21 @@
-import type { HudSnapshot, UpgradeId, UpgradeOption } from '../game/types';
+import { UPGRADE_CATALOG } from '../game/constants';
+import type {
+  HudSnapshot,
+  ScreenPoint,
+  UpgradeId,
+  UpgradeLevels,
+  UpgradeOption,
+} from '../game/types';
 
 export interface HudCallbacks {
   onStart: () => void;
   onRestart: () => void;
+  onPauseToggle: () => void;
+  onMuteToggle: () => void;
   onSelectUpgrade: (id: UpgradeId) => void;
 }
+
+const MODAL_LOCK_MS = 350;
 
 function formatTime(totalSeconds: number): string {
   const mins = Math.floor(totalSeconds / 60);
@@ -21,6 +32,14 @@ export class HudController {
   private readonly scoreLabel: HTMLElement;
   private readonly timeLabel: HTMLElement;
   private readonly beaconBanner: HTMLElement;
+  private readonly beaconArrow: HTMLElement;
+  private readonly activeUpgradesStrip: HTMLElement;
+  private readonly waveToast: HTMLElement;
+  private readonly popupLayer: HTMLElement;
+
+  private readonly pauseBtn: HTMLButtonElement;
+  private readonly muteBtn: HTMLButtonElement;
+  private readonly pauseScreen: HTMLElement;
 
   private readonly startScreen: HTMLElement;
   private readonly startBestLabel: HTMLElement;
@@ -32,13 +51,17 @@ export class HudController {
 
   private readonly upgradeModal: HTMLElement;
   private readonly upgradeCardsContainer: HTMLElement;
+  private readonly modalBuildSummary: HTMLElement;
 
   private readonly callbacks: HudCallbacks;
   private currentOptions: UpgradeOption[] = [];
   private isUpgradeModalOpen = false;
+  private modalUnlockAt = 0;
   private lastPhase: HudSnapshot['phase'] | null = null;
   private lastHp = -1;
   private lastMaxHp = -1;
+  private lastUpgradeSig = '';
+  private toastTimeout = 0;
 
   constructor(callbacks: HudCallbacks) {
     this.callbacks = callbacks;
@@ -51,6 +74,14 @@ export class HudController {
     this.scoreLabel = this.requireEl('score-label');
     this.timeLabel = this.requireEl('time-label');
     this.beaconBanner = this.requireEl('beacon-banner');
+    this.beaconArrow = this.requireEl('beacon-arrow');
+    this.activeUpgradesStrip = this.requireEl('active-upgrades');
+    this.waveToast = this.requireEl('wave-toast');
+    this.popupLayer = this.requireEl('popup-layer');
+
+    this.pauseBtn = this.requireEl('pause-btn') as HTMLButtonElement;
+    this.muteBtn = this.requireEl('mute-btn') as HTMLButtonElement;
+    this.pauseScreen = this.requireEl('pause-screen');
 
     this.startScreen = this.requireEl('start-screen');
     this.startBestLabel = this.requireEl('start-best-score');
@@ -62,6 +93,7 @@ export class HudController {
 
     this.upgradeModal = this.requireEl('upgrade-modal');
     this.upgradeCardsContainer = this.requireEl('upgrade-cards');
+    this.modalBuildSummary = this.requireEl('modal-build-summary');
 
     this.requireEl('start-btn').addEventListener('click', () => {
       this.callbacks.onStart();
@@ -69,24 +101,82 @@ export class HudController {
     this.requireEl('restart-btn').addEventListener('click', () => {
       this.callbacks.onRestart();
     });
+    this.requireEl('resume-btn').addEventListener('click', () => {
+      this.callbacks.onPauseToggle();
+    });
+    this.requireEl('pause-restart-btn').addEventListener('click', () => {
+      this.callbacks.onRestart();
+    });
+    this.pauseBtn.addEventListener('click', () => {
+      this.callbacks.onPauseToggle();
+    });
+    this.muteBtn.addEventListener('click', () => {
+      this.callbacks.onMuteToggle();
+    });
 
     window.addEventListener('keydown', this.handleKeyDown);
   }
 
-  public showUpgradeModal(options: UpgradeOption[]): void {
+  public showWaveToast(text: string, isBoss = false): void {
+    window.clearTimeout(this.toastTimeout);
+    this.waveToast.textContent = text;
+    this.waveToast.classList.toggle('boss', isBoss);
+    this.waveToast.classList.remove('hidden');
+    this.waveToast.classList.add('visible');
+
+    this.toastTimeout = window.setTimeout(() => {
+      this.waveToast.classList.remove('visible');
+      this.waveToast.classList.add('hidden');
+    }, isBoss ? 2600 : 1800);
+  }
+
+  public spawnPopup(
+    screenX: number,
+    screenY: number,
+    text: string,
+    variant: 'score' | 'xp' | 'gold' | 'heal' = 'score',
+  ): void {
+    const el = document.createElement('span');
+    el.className = `float-popup ${variant}`;
+    el.textContent = text;
+    el.style.left = `${Math.round(screenX)}px`;
+    el.style.top = `${Math.round(screenY)}px`;
+    this.popupLayer.appendChild(el);
+
+    window.setTimeout(() => {
+      el.remove();
+    }, 780);
+  }
+
+  public showUpgradeModal(
+    options: UpgradeOption[],
+    currentUpgrades: UpgradeLevels,
+  ): void {
     this.currentOptions = options;
     this.isUpgradeModalOpen = true;
+    this.modalUnlockAt = performance.now() + MODAL_LOCK_MS;
     this.upgradeCardsContainer.innerHTML = '';
+
+    this.renderBuildSummary(this.modalBuildSummary, currentUpgrades);
 
     options.forEach((opt, index) => {
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = 'upgrade-card';
+      card.className = `upgrade-card rarity-${opt.rarity}`;
       card.style.setProperty('--accent', opt.accent);
+
+      const header = document.createElement('div');
+      header.className = 'upgrade-card-header';
 
       const badge = document.createElement('span');
       badge.className = 'upgrade-badge';
-      badge.textContent = `LV ${opt.level + 1}`;
+      badge.textContent = `${opt.icon} LV ${opt.level + 1}/${opt.maxLevel}`;
+
+      const rarity = document.createElement('span');
+      rarity.className = `rarity-tag ${opt.rarity}`;
+      rarity.textContent = opt.rarity.toUpperCase();
+
+      header.append(badge, rarity);
 
       const title = document.createElement('h3');
       title.className = 'upgrade-title';
@@ -100,7 +190,7 @@ export class HudController {
       keyHint.className = 'upgrade-key';
       keyHint.textContent = `Tap or press ${index + 1}`;
 
-      card.append(badge, title, desc, keyHint);
+      card.append(header, title, desc, keyHint);
       card.addEventListener('click', () => {
         this.selectUpgrade(opt.id);
       });
@@ -117,9 +207,16 @@ export class HudController {
   }
 
   public render(snapshot: HudSnapshot): void {
+    this.muteBtn.textContent = snapshot.muted ? '🔇' : '🔊';
+    this.muteBtn.setAttribute(
+      'aria-label',
+      snapshot.muted ? 'Unmute audio' : 'Mute audio',
+    );
+
     if (snapshot.phase !== this.lastPhase) {
       this.lastPhase = snapshot.phase;
       this.startScreen.classList.toggle('hidden', snapshot.phase !== 'start');
+      this.pauseScreen.classList.toggle('hidden', snapshot.phase !== 'paused');
       this.gameOverScreen.classList.toggle(
         'hidden',
         snapshot.phase !== 'gameover',
@@ -151,6 +248,12 @@ export class HudController {
       this.renderHpPips(snapshot.hp, snapshot.maxHp);
     }
 
+    const upgradeSig = Object.values(snapshot.upgrades).join(',');
+    if (upgradeSig !== this.lastUpgradeSig) {
+      this.lastUpgradeSig = upgradeSig;
+      this.renderBuildSummary(this.activeUpgradesStrip, snapshot.upgrades);
+    }
+
     const xpRatio = Math.min(1, Math.max(0, snapshot.xp / snapshot.xpToNext));
     this.xpFill.style.width = `${(xpRatio * 100).toFixed(1)}%`;
     this.levelLabel.textContent = `LV ${snapshot.level}`;
@@ -162,17 +265,76 @@ export class HudController {
       this.beaconBanner.classList.remove('hidden');
       this.beaconBanner.classList.toggle('boosted', snapshot.playerInBeacon);
       const secs = Math.ceil(snapshot.beaconRemaining);
-      this.beaconBanner.textContent = snapshot.playerInBeacon
-        ? `SUNSTONE 2× FIRE & SCORE • ${secs}s`
-        : `SUNSTONE BEACON ACTIVE • ${secs}s`;
+      const pct = Math.round(snapshot.beaconCharge * 100);
+      if (snapshot.beaconTriggered) {
+        this.beaconBanner.textContent = `SUNSTONE 2× OVERDRIVE • ${secs}s`;
+      } else if (snapshot.playerInBeacon) {
+        this.beaconBanner.textContent = `SUNSTONE 2× • CHARGING ${pct}% • ${secs}s`;
+      } else {
+        this.beaconBanner.textContent = `SUNSTONE BEACON • ${secs}s`;
+      }
+      this.updateBeaconArrow(snapshot.beaconScreenPos);
     } else {
       this.beaconBanner.classList.add('hidden');
       this.beaconBanner.classList.remove('boosted');
+      this.beaconArrow.classList.add('hidden');
     }
   }
 
   public dispose(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
+    window.clearTimeout(this.toastTimeout);
+  }
+
+  private updateBeaconArrow(screenPos: ScreenPoint | null): void {
+    if (!screenPos || screenPos.onScreen) {
+      this.beaconArrow.classList.add('hidden');
+      return;
+    }
+
+    const cx = window.innerWidth / 2;
+    const cy = window.innerHeight / 2;
+    let dx = screenPos.x - cx;
+    let dy = screenPos.y - cy;
+    if (!screenPos.inFront) {
+      dx = -dx;
+      dy = -dy;
+    }
+
+    const angle = Math.atan2(dy, dx);
+    const padX = Math.max(36, cx - 34);
+    const padY = Math.max(54, cy - 64);
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const scale = Math.min(
+      Math.abs(cos) > 0.001 ? padX / Math.abs(cos) : 9999,
+      Math.abs(sin) > 0.001 ? padY / Math.abs(sin) : 9999,
+    );
+
+    const arrowX = cx + cos * scale;
+    const arrowY = cy + sin * scale;
+
+    this.beaconArrow.style.left = `${Math.round(arrowX)}px`;
+    this.beaconArrow.style.top = `${Math.round(arrowY)}px`;
+    this.beaconArrow.style.transform = `translate(-50%, -50%) rotate(${angle + Math.PI / 2}rad)`;
+    this.beaconArrow.classList.remove('hidden');
+  }
+
+  private renderBuildSummary(
+    container: HTMLElement,
+    upgrades: UpgradeLevels,
+  ): void {
+    container.innerHTML = '';
+    for (const meta of UPGRADE_CATALOG) {
+      const lvl = upgrades[meta.id];
+      if (lvl <= 0) continue;
+      const chip = document.createElement('span');
+      chip.className = 'upgrade-chip';
+      chip.style.setProperty('--accent', meta.accent);
+      chip.textContent = `${meta.icon} ${lvl}`;
+      chip.title = `${meta.title} Lv.${lvl}`;
+      container.appendChild(chip);
+    }
   }
 
   private renderHpPips(hp: number, maxHp: number): void {
@@ -186,6 +348,7 @@ export class HudController {
 
   private selectUpgrade(id: UpgradeId): void {
     if (!this.isUpgradeModalOpen) return;
+    if (performance.now() < this.modalUnlockAt) return;
     this.hideUpgradeModal();
     this.callbacks.onSelectUpgrade(id);
   }
@@ -199,6 +362,18 @@ export class HudController {
       } else if (event.key === '3' && this.currentOptions[2]) {
         this.selectUpgrade(this.currentOptions[2].id);
       }
+      return;
+    }
+
+    if (event.code === 'Escape' || event.code === 'KeyP') {
+      if (this.lastPhase === 'playing' || this.lastPhase === 'paused') {
+        this.callbacks.onPauseToggle();
+      }
+      return;
+    }
+
+    if (event.code === 'KeyM') {
+      this.callbacks.onMuteToggle();
       return;
     }
 
