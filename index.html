@@ -4,15 +4,103 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>Orbit Dodge</title>
+    <title>Sunstone Arena</title>
   </head>
   <body>
     <div id="app">
       <canvas id="game-canvas"></canvas>
-      <div id="hud">
-        <span class="title">ORBIT DODGE</span>
+
+      <!-- Floating one-thumb virtual joystick -->
+      <div id="joystick-base" aria-hidden="true">
+        <div id="joystick-knob"></div>
+      </div>
+
+      <!-- In-game HUD -->
+      <div id="hud" class="hidden">
+        <div class="hud-top">
+          <div class="hud-left">
+            <div id="hp-pips" class="hp-pips" aria-label="Health"></div>
+            <div class="xp-row">
+              <span id="level-label" class="level-pill">LV 1</span>
+              <div class="xp-track">
+                <div id="xp-fill" class="xp-fill"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="hud-right">
+            <div class="stat-pill">
+              <span id="wave-label" class="stat-sub">WAVE 1</span>
+              <span id="score-label" class="stat-main">0</span>
+            </div>
+            <div id="time-label" class="time-pill">0:00</div>
+          </div>
+        </div>
+
+        <div id="beacon-banner" class="beacon-banner hidden">
+          SUNSTONE BEACON ACTIVE
+        </div>
+      </div>
+
+      <!-- Start Screen -->
+      <div id="start-screen" class="overlay">
+        <div class="panel">
+          <p class="eyebrow">3D SURVIVAL ARENA</p>
+          <h1 class="game-title">Sunstone Arena</h1>
+          <p class="subtitle">
+            Dodge escalating waves, collect shards to upgrade, and hold the
+            golden <strong>Sunstone Beacon</strong> for 2× fire rate &amp;
+            score.
+          </p>
+          <div class="controls-hint">
+            <span><strong>Mobile:</strong> Drag anywhere to move</span>
+            <span><strong>Desktop:</strong> WASD / Arrows • Auto-aim</span>
+          </div>
+          <button id="start-btn" type="button" class="primary-btn">
+            Enter Arena
+          </button>
+          <p id="start-best-score" class="best-line"></p>
+        </div>
+      </div>
+
+      <!-- Level-up 3-Card Upgrade Modal -->
+      <div id="upgrade-modal" class="overlay hidden">
+        <div class="panel modal-panel">
+          <p class="eyebrow">LEVEL UP</p>
+          <h2 class="modal-title">Choose an Upgrade</h2>
+          <div id="upgrade-cards" class="upgrade-cards"></div>
+        </div>
+      </div>
+
+      <!-- Game Over Screen -->
+      <div id="gameover-screen" class="overlay hidden">
+        <div class="panel">
+          <p class="eyebrow">RUN COMPLETE</p>
+          <h2 class="game-title">Fallen in the Sand</h2>
+          <div class="summary-grid">
+            <div class="summary-item">
+              <span class="summary-label">Score</span>
+              <strong id="final-score" class="summary-value">0</strong>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Best</span>
+              <strong id="final-best" class="summary-value">0</strong>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Survived</span>
+              <strong id="final-time" class="summary-value">0:00</strong>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Reached</span>
+              <strong id="final-wave" class="summary-value">Wave 1</strong>
+            </div>
+          </div>
+          <button id="restart-btn" type="button" class="primary-btn">
+            Play Again
+          </button>
+        </div>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

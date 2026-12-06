@@ -1,24 +1,16 @@
 import './style.css';
-import { createScene } from './rendering/scene';
+import { GameEngine } from './game/engine';
 
-const canvas = document.querySelector<HTMLCanvasElement>('#game-canvas');
+const canvas = document.getElementById('game-canvas');
+const joystickBase = document.getElementById('joystick-base');
+const joystickKnob = document.getElementById('joystick-knob');
 
-if (!canvas) {
-  throw new Error('Could not find #game-canvas element');
+if (
+  !(canvas instanceof HTMLCanvasElement) ||
+  !joystickBase ||
+  !joystickKnob
+) {
+  throw new Error('Failed to initialize Sunstone Arena DOM elements');
 }
 
-const { scene, camera, renderer, planet } = createScene(canvas);
-
-let lastTime = performance.now();
-
-function animate(now: number): void {
-  requestAnimationFrame(animate);
-
-  const deltaSeconds = Math.min((now - lastTime) / 1000, 0.1);
-  lastTime = now;
-
-  planet.rotation.y += deltaSeconds * 0.4;
-  renderer.render(scene, camera);
-}
-
-requestAnimationFrame(animate);
+new GameEngine(canvas, joystickBase, joystickKnob);

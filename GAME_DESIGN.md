@@ -1,41 +1,59 @@
-# Orbit Dodge — Game Design Document (Minimal MVP)
+# Sunstone Arena — Game Design Document (MVP)
 
-## 1. Concept
-**Orbit Dodge** is a fast-paced, single-screen 3D arcade survival game. The player pilots a spacecraft locked in circular orbit around a central celestial body, dodging incoming orbital hazards and collecting energy pickups as the pace escalates.
+## 1. Overview
+- **Title:** Sunstone Arena
+- **Genre:** Top-down 3D survival arena (inspired by minimalist action roguelites)
+- **Target Stack:** Vite + TypeScript (vanilla-ts) + Three.js (procedural 3D primitives only; no external art or audio files in the MVP)
 
-## 2. Core Loop
-1. **Launch:** Player starts on a safe inner/mid orbital ring around the central planet.
-2. **Orbit & Dodge:** The ship continuously orbits the center. Hazards (asteroids, debris, or pulsing mines) spawn and travel along or across orbital lanes.
-3. **React:** The player shifts between orbital rings (or boosts/reverses) to avoid collisions while grabbing optional score/energy orbs.
-4. **Escalate:** Survival time increases the score and gradually ramps up orbital speed and hazard spawn density.
-5. **Crash & Retry:** Colliding with a hazard ends the run, displays the final score and best score, and offers an instant one-tap / one-key restart.
+## 2. Visual Palette & Rendering
+Clean, minimalist pastel lighting with matte `MeshStandardMaterial`, soft directional shadows, and warm hemisphere ambient light:
+
+| Element | Color | Hex |
+| --- | --- | --- |
+| **Backdrop** | Soft Cream | `#F4EFE6` |
+| **Arena Platform** | Warm Sandstone | `#EAE2D3` |
+| **Player** | Coral | `#FF6B6B` |
+| **Enemy — Cube Chaser** | Muted Plum | `#7B5EA7` |
+| **Enemy — Cone Flanker** | Muted Teal | `#4EA8A1` |
+| **Enemy — Cylinder Brute** | Terracotta | `#E07A5F` |
+| **XP Shard Pickup** | Mint | `#81B29A` |
+| **Bonus Shard / Sunstone Beacon** | Gold | `#F2CC8F` |
+
+- **Camera:** Angled top-down perspective camera that smoothly follows the player.
+- **Feedback:** Hit-flash and scale-pop animations on damage, enemy hits, and shard pickups.
 
 ## 3. Controls
-Controls are designed for parity across desktop and mobile devices:
+Designed for effortless one-handed mobile play and crisp desktop control:
 
-| Action | Desktop | Mobile (Touch) |
+| Action | Mobile (Touch) | Desktop |
 | --- | --- | --- |
-| **Shift Orbit Outward / Inward** | `W` / `S`, `Up` / `Down`, or `Space` (toggle lane) | Tap left/right half of screen, or swipe up/down |
-| **Switch Orbit Direction / Dodge** | `A` / `D` or `Left` / `Right` | Tap & hold / directional touch zones |
-| **Start / Restart** | `Space`, `Enter`, or Click | Tap anywhere on overlay |
-| **Pause** | `Esc` or `P` | On-screen Pause button |
+| **Move** | Floating one-thumb virtual joystick (spawns wherever the thumb touches; works in portrait and landscape) | `WASD` or `Arrow` keys |
+| **Aim & Fire** | Automatic — auto-aims and auto-fires at the nearest enemy within range | Automatic |
+| **Choose Upgrade** | Tap one of the 3 upgrade cards | Click or press `1` / `2` / `3` |
+| **Start / Restart** | Tap button | Click or press `Space` / `Enter` |
 
-*MVP Simplification:* At minimum, support two to three discrete orbital rings with single-tap/single-key lane switching or hold-to-expand / release-to-contract so the game is effortlessly playable one-handed on mobile and desktop.
+## 4. Core Loop & Twist
+1. **Survive Escalating Waves:** Enemies spawn around the arena perimeter in escalating waves:
+   - **Cube Chasers (`#7B5EA7`):** Balanced pursuit units.
+   - **Cone Flankers (`#4EA8A1`):** Fast, agile enemies that pressure positioning.
+   - **Cylinder Brutes (`#E07A5F`):** Slower, high-HP bruisers introduced as waves escalate.
+2. **Collect & Level Up:** Defeated enemies drop spinning octahedron shards (mint for XP, occasional gold high-value shards). Collecting enough shards triggers a level-up pause where the player picks **1 of 3 upgrades**:
+   - **Faster Fire Rate:** Increases attack speed.
+   - **Faster Move Speed:** Increases movement speed.
+   - **Multi-Shot:** Fires additional spread projectiles per volley.
+   - **Orbiting Shield:** Spawns/adds protective orbiting spheres that damage and knock back enemies on contact.
+3. **Sunstone Beacon Twist:** Every **15 seconds**, a glowing **Sunstone Beacon** ring spawns in the arena for **8 seconds**. Standing inside the ring **doubles fire rate and score gain**, while nearby enemies converge faster toward the player—creating a high-risk, high-reward positioning decision.
 
-## 4. Win / Loss Conditions
-- **Loss Condition:** The player's ship collides with any orbital hazard. (MVP uses 1-hit elimination for instant arcade tension; an optional 1-hit shield pickup may be added later.)
-- **Win / Progression Condition:**
-  - **Primary (Endless Arcade):** Survive as long as possible to beat the local high score (`localStorage`), with score driven by survival time + collected energy orbs.
-  - **MVP Milestone Goal:** Surviving past **60 seconds** (or reaching **Wave 5**) triggers a "Sector Cleared" celebration before transitioning into endless overdrive mode.
+## 5. Win / Loss Conditions
+- **Health & Invulnerability:** Player starts with **5 HP** and receives brief invulnerability frames (~1.0s) with visual hit-flash after taking damage.
+- **Game Over:** Reaching **0 HP** ends the run and displays:
+  - Final Score & Best Score (persisted in `localStorage`)
+  - Survival Time
+  - Wave Reached
+  - One-tap / one-key instant restart
 
-## 5. Target Tech Stack
-- **Build Tool & Dev Server:** [Vite](https://vitejs.dev/)
-- **Language:** [TypeScript](https://www.typescriptlang.org/) (strict mode)
-- **3D Rendering:** [Three.js](https://threejs.org/) (WebGL, lightweight procedural/low-poly geometry & emissive materials for crisp 60 FPS on mobile and desktop)
-- **UI / HUD:** Lightweight HTML/CSS overlay on top of the responsive full-viewport `<canvas>`
-
-## 6. Minimal MVP Scope
-- Single playable orbital arena (central planet + 2–3 visible orbital tracks + starfield background).
-- Procedural Three.js meshes for the planet, player ship, hazards, and pickups (no heavy external art dependencies).
-- Responsive viewport handling (portrait & landscape mobile + desktop).
-- Minimal HUD: current score, high score, start screen, and game-over screen with instant restart.
+## 6. Mobile Browser Optimizations
+- Cap WebGL renderer pixel ratio at `Math.min(window.devicePixelRatio, 2)`.
+- Handle window and orientation resizes cleanly without distorting aspect ratio.
+- Disable accidental touch scrolling and pinch-zooming (`touch-action: none`, `user-select: none`).
+- Automatically pause the game loop when the browser tab is hidden (`visibilitychange`).
