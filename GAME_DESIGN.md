@@ -3,7 +3,7 @@
 ## 1. Overview
 - **Title:** Sunstone Arena
 - **Genre:** Top-down 3D Golden Hour Fantasy / Medieval / Desert survival arena
-- **Target Stack:** Vite + TypeScript (vanilla-ts) + Three.js (`GLTFLoader` + `DRACOLoader` + `SkeletonUtils`, custom GLSL desert terrain shader, sculpted procedural beasts)
+- **Target Stack:** Vite + TypeScript (vanilla-ts) + Three.js (custom GLSL desert terrain shader, vertex-animated flowing cloth & Fresnel rim shaders, sculpted minimalist robed character rigs)
 
 ## 2. Visual Direction & Monumental Desert Canyon (`radius = 48`)
 Golden Hour Desert Fantasy (*Journey* / *Monument Valley* mood) with a painted sunset sky dome, giant low glowing desert sun, twilight-indigo rim contrast, and custom GLSL desert terrain shading:
@@ -20,20 +20,22 @@ Golden Hour Desert Fantasy (*Journey* / *Monument Valley* mood) with a painted s
   - **Ruined Aqueducts with Animated Cascading Sand-Falls:** Multi-arch sandstone aqueducts pouring shimmering animated sand curtains into mist clouds below.
   - **Shimmering Winding Canyon River & Colossal Half-Buried Statues:** Animated turquoise canyon river curving through the eastern valley beside half-buried desert guardian colossi, pyramids, Citadel, and circling desert hawks.
 
-## 3. Hybrid Rigged Characters (CC0 KayKit `.glb` + Sculpted Beasts)
-- **Playable Hero — Dune Ranger (`desert-warrior.glb`, CC0 KayKit Rogue + custom desert bone props):**
-  - Rigged humanoid with uncovered sculpted face, gilded recurve **Sun-Bow** attached to `handslot.l`, and a 6-segment *Journey*-style flowing crimson-and-gold scarf anchored to `chest`.
-  - **Fluid Movement & Aim-While-Running:** Snappy acceleration/deceleration momentum, smooth shortest-angle leg turning with subtle turn banking, and independent upper-body torso twisting (`spine` + `chest`) toward the locked enemy while striding.
-- **7 Desert Fantasy Enemies (4 Rigged KayKit `.glb` Humanoids + 3 Sculpted Beasts):**
-  1. **Sand-Wraith Raider** *(Chaser, `raider.glb`)* — Skeletal desert raider with curved bronze scimitar.
-  2. **Dune Jackal** *(Pack Flanker, packs of 2–3)* — Contoured quadruped desert hound with articulated paws & bushy curved tail.
-  3. **Sand-Viper** *(Ambush Serpent)* — Diamond-scaled emerald cobra with sculpted hood, twin fangs & S-curve slither.
-  4. **Giant Desert Scorpion** *(Armored Lunger + HP bar)* — Paints a crimson lunge telegraph stripe before rocketing forward.
-  5. **Brass Juggernaut** *(Shielded Brute + HP bar, `juggernaut.glb`)* — Tower Shield & Morningstar brute with a telegraphed golden **Shield-Bash Charge**.
-  6. **Sun-Cult Acolyte** *(Ranged Sorcerer, `acolyte.glb`)* — Skeletal sorcerer with solar staff, orbiting wisp & telegraphed arcane bolts.
-  7. **Pharaoh Warlord** *(Mini-Boss every 5 waves + HP bar, `warlord.glb`)* — Crowned Barbarian sovereign with twin Crescent Greataxes, orbiting runic rings, periodic telegraphed **Radial Axe-Slam Shockwave**, 50% HP **Dune Jackal pack summon**, and **Pharaoh Relic Chest** drop.
+## 3. Minimalist Robed Figures & Symbolic Masks (*Journey* Art Direction)
+All characters share a unified mythic desert aesthetic driven by sleek elongated robes, vertex-animated billowing cloth & Golden Hour Fresnel rim shaders (`src/entities/clothShader.ts`), symbolic geometric masks, and luminous golden runes:
+
+- **Playable Hero — Dune Ranger (Sun-Cloak Nomad):**
+  - Elongated crimson-and-gold embroidered ceremonial cloak (`LatheGeometry` + vertex wind billowing), pointed crimson hood framing an ivory-and-gold **symbolic mask** with luminous white eyes, and a **10-segment flowing rune-embroidered scarf**.
+  - **Ethereal Sun-Bow & Aim-While-Running:** Upper torso twists smoothly toward the locked enemy while striding, drawing a radiant glowing golden Sun-Bow that looses luminous light-streaked Sun-Arrows.
+- **7 Mythic Desert Foes & Spirits:**
+  1. **Sand-Wraith Raider** *(Twilight Wraith Nomad)* — Hooded twilight-indigo phantom gliding in jagged, wind-rippled tattered robes with haunting white pinpoint eyes.
+  2. **Dune Jackal** *(Shadow-Jackal Spirit, packs of 2–3)* — Sleek obsidian spirit hound inlaid with glowing golden spine runes and trailing golden wisps.
+  3. **Sand-Viper** *(Gilded Mirage Wyrm)* — Obsidian-turquoise spirit serpent crowned with a golden sun-crest hood weaving in swift S-curves.
+  4. **Giant Desert Scorpion** *(Obsidian Relic Stalker + HP bar)* — Gold-inlaid obsidian arachnid with crescent pincers, radiant amber stinger, and crimson telegraphed lunge.
+  5. **Brass Juggernaut** *(Sanctum Sentinel + HP bar)* — Tall robed temple guardian behind a geometric gold mask and towering embossed Sun-Shield with a telegraphed **Shield-Bash Charge**.
+  6. **Sun-Cult Acolyte** *(Astral Seer)* — Levitating sapphire-and-gold mystic with a horned ivory solar mask, spinning calligraphic astral halo, and Solar Staff.
+  7. **Pharaoh Warlord** *(Golden Sovereign Colossus, every 5 waves + HP bar)* — Towering levitating sandstone-and-gold monarch encircled by **two monumental counter-rotating glowing calligraphic script halos**, slamming its Sun-Scepter for radial shockwaves, summoning Shadow-Jackals at 50% HP, and dropping a **Pharaoh Relic Chest**.
 - **Smart Obstacle-Avoidance Steering:** All enemies compute tangential avoidance vectors around temple walls, arch pillars, braziers, and oasis palms so they flow smoothly around cover without snagging.
-- **3D Character Showcase:** Inspect the Dune Ranger and all 7 enemies up close from the Start screen on a Golden Hour pedestal with 360° drag and Active/Idle toggle.
+- **3D Character Showcase:** Inspect the Dune Ranger and all 7 foes up close from the Start screen on a Golden Hour pedestal with 360° drag and Active/Idle toggle.
 
 ## 4. Deeper Combat Loop, Events & Weapon Evolutions
 - **Combo / Kill-Streak & Sunstone Fever:** Chaining kills ramps a decaying score multiplier (`×2`–`×5`); reaching a 12+ kill streak ignites **Sunstone Fever** (+30% fire rate & golden HUD glow). Taking damage resets the streak.
