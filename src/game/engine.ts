@@ -4,6 +4,7 @@ import { PickupManager } from '../entities/pickups';
 import { Player } from '../entities/player';
 import { ProjectileManager } from '../entities/projectiles';
 import { HudController } from '../ui/hud';
+import { CharacterShowcase } from '../ui/showcase';
 import { SoundEngine } from './audio';
 import {
   BEACON_SCORE_MULTIPLIER,
@@ -26,6 +27,7 @@ export class GameEngine {
   private readonly pickups: PickupManager;
   private readonly beacon: SunstoneBeacon;
   private readonly hud: HudController;
+  private readonly showcase: CharacterShowcase;
 
   private phase: GamePhase = 'start';
   private rafId = 0;
@@ -60,10 +62,12 @@ export class GameEngine {
     this.projectiles = new ProjectileManager(this.arena.scene);
     this.pickups = new PickupManager(this.arena.scene);
     this.beacon = new SunstoneBeacon(this.arena.scene);
+    this.showcase = new CharacterShowcase();
     this.bestScore = this.loadBestScore();
 
     this.hud = new HudController({
       onStart: () => {
+        if (this.showcase.isModalOpen()) return;
         this.audio.unlock();
         this.startRun();
       },
@@ -75,6 +79,10 @@ export class GameEngine {
       onMuteToggle: () => {
         this.audio.toggleMute();
         this.syncHud();
+      },
+      onOpenShowcase: () => {
+        this.audio.unlock();
+        this.showcase.open(0);
       },
       onSelectUpgrade: (id) => this.applyUpgradeAndResume(id),
     });
@@ -93,6 +101,7 @@ export class GameEngine {
     );
     this.input.dispose();
     this.hud.dispose();
+    this.showcase.dispose();
     this.arena.dispose();
   }
 
@@ -242,13 +251,13 @@ export class GameEngine {
       this.wave = nextWave;
       const isBossWave = this.wave % 5 === 0;
       this.hud.showWaveToast(
-        isBossWave ? `MINI-BOSS • WAVE ${this.wave}` : `WAVE ${this.wave}`,
+        isBossWave ? `PHARAOH WARLORD • WAVE ${this.wave}` : `WAVE ${this.wave}`,
         isBossWave,
       );
       this.audio.playWave(isBossWave);
       if (isBossWave) {
         this.enemies.queueSpawn(
-          'boss',
+          'warlord',
           this.wave,
           this.player.position.x,
           this.player.position.z,
@@ -293,7 +302,9 @@ export class GameEngine {
         const batch = this.wave >= 5 ? 2 : 1;
         for (let i = 0; i < batch; i++) {
           const kind = this.pickEnemyKind();
-          const useAmbushRing = this.wave >= 2 && Math.random() < 0.28;
+          const useAmbushRing =
+            kind === 'viper' ||
+            (this.wave >= 2 && kind !== 'jackal' && Math.random() < 0.24);
           this.enemies.queueSpawn(
             kind,
             this.wave,
@@ -304,7 +315,7 @@ export class GameEngine {
           );
         }
       }
-      const baseInterval = Math.max(0.46, 1.65 - (this.wave - 1) * 0.11);
+      const baseInterval = Math.max(0.48, 1.7 - (this.wave - 1) * 0.11);
       this.spawnTimer = this.beacon.active ? baseInterval * 0.82 : baseInterval;
     }
 
@@ -432,19 +443,22 @@ export class GameEngine {
 
   private pickEnemyKind(): EnemyKind {
     const r = Math.random();
-    if (this.wave >= 4 && r < 0.16) {
-      return 'sniper';
+    if (this.wave >= 4 && r < 0.14) {
+      return 'acolyte';
     }
-    if (this.wave >= 3 && r < Math.min(0.36, 0.22 + (this.wave - 3) * 0.03)) {
-      return 'brute';
+    if (this.wave >= 4 && r < 0.26) {
+      return 'juggernaut';
     }
-    if (this.wave >= 2 && r < 0.62) {
-      return 'flanker';
+    if (this.wave >= 3 && r < 0.42) {
+      return 'scorpion';
     }
-    if (this.wave === 1 && r < 0.18) {
-      return 'flanker';
+    if (this.wave >= 2 && r < 0.6) {
+      return 'viper';
     }
-    return 'chaser';
+    if (r < (this.wave === 1 ? 0.22 : 0.76)) {
+      return 'jackal';
+    }
+    return 'raider';
   }
 
   private resolveProjectileHits(): void {
@@ -594,12 +608,13 @@ export class GameEngine {
     xp: number,
     scoreMultiplier: number,
   ): void {
-    const heavy = kind === 'brute' || kind === 'boss';
+    const heavy =
+      kind === 'juggernaut' || kind === 'scorpion' || kind === 'warlord';
     this.audio.playKill(heavy);
-    if (kind === 'boss') {
+    if (kind === 'warlord') {
       this.arena.addShake(0.55);
       this.hitstopTimer = 0.045;
-    } else if (kind === 'brute') {
+    } else if (kind === 'juggernaut' || kind === 'scorpion') {
       this.arena.addShake(0.22);
     }
 
@@ -610,11 +625,11 @@ export class GameEngine {
       1.2,
       z,
       scoreMultiplier > 1 ? `+${gained} (2×)` : `+${gained}`,
-      scoreMultiplier > 1 || kind === 'boss' ? 'gold' : 'score',
+      scoreMultiplier > 1 || kind === 'warlord' ? 'gold' : 'score',
     );
 
-    if (kind === 'boss') {
-      // Boss drops a celebratory cluster of golden shards
+    if (kind === 'warlord') {
+      // Pharaoh Warlord drops a celebratory cluster of golden shards
       for (let k = 0; k < 4; k++) {
         const a = (k / 4) * Math.PI * 2;
         this.pickups.spawnShard(
@@ -625,7 +640,8 @@ export class GameEngine {
         );
       }
     } else {
-      const isGold = kind === 'brute' || Math.random() < 0.14;
+      const isGold =
+        kind === 'juggernaut' || kind === 'scorpion' || Math.random() < 0.14;
       this.pickups.spawnShard(x, z, xp, isGold);
     }
   }

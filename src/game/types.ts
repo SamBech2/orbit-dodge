@@ -1,6 +1,15 @@
 export type GamePhase = 'start' | 'playing' | 'paused' | 'levelup' | 'gameover';
 
-export type EnemyKind = 'chaser' | 'flanker' | 'brute' | 'sniper' | 'boss';
+export type EnemyKind =
+  | 'raider'
+  | 'jackal'
+  | 'viper'
+  | 'scorpion'
+  | 'juggernaut'
+  | 'acolyte'
+  | 'warlord';
+
+export type ShowcaseCharacterId = 'hero' | EnemyKind;
 
 export type UpgradeId =
   | 'fireRate'
@@ -23,6 +32,16 @@ export interface UpgradeOption {
   rarity: UpgradeRarity;
   level: number;
   maxLevel: number;
+}
+
+export interface CharacterShowcaseEntry {
+  id: ShowcaseCharacterId;
+  name: string;
+  role: string;
+  faction: 'Hero' | 'Desert Foe' | 'Desert Beast' | 'Mini-Boss';
+  accent: string;
+  description: string;
+  stats: string;
 }
 
 export interface InputVector {

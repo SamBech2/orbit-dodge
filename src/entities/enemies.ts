@@ -8,12 +8,12 @@ import {
   SPAWN_GATES,
 } from '../game/constants';
 import type { EnemyKind } from '../game/types';
+import { buildEnemyRig, type CharacterRig } from './models';
 
 export interface EnemyEntity {
   id: number;
   kind: EnemyKind;
-  group: THREE.Group;
-  primaryMaterial: THREE.MeshStandardMaterial;
+  rig: CharacterRig;
   x: number;
   z: number;
   vx: number;
@@ -26,10 +26,13 @@ export interface EnemyEntity {
   xp: number;
   baseColor: number;
   hitFlashTimer: number;
+  wasFlashing: boolean;
   popScale: number;
   shieldHitCooldown: number;
-  bobPhase: number;
-  // Sniper-specific telegraph state
+  behaviorPhase: number;
+  lungeTimer: number;
+  lungeCooldown: number;
+  // Acolyte ranged telegraph state
   attackCooldown: number;
   telegraphTimer: number;
   aimDirX: number;
@@ -85,8 +88,8 @@ export class EnemyManager {
   private readonly warningRingGeo: THREE.RingGeometry;
   private readonly warningFillGeo: THREE.CircleGeometry;
   private readonly impactRingGeo: THREE.RingGeometry;
-  private readonly sniperShotGeo: THREE.SphereGeometry;
-  private readonly sniperShotMat: THREE.MeshStandardMaterial;
+  private readonly acolyteShotGeo: THREE.OctahedronGeometry;
+  private readonly acolyteShotMat: THREE.MeshStandardMaterial;
   private readonly aimLineGeo: THREE.PlaneGeometry;
 
   private readonly pendingSpawns: PendingSpawn[] = [];
@@ -100,15 +103,15 @@ export class EnemyManager {
     this.warningRingGeo = new THREE.RingGeometry(0.75, 0.96, 28);
     this.warningFillGeo = new THREE.CircleGeometry(0.78, 28);
     this.impactRingGeo = new THREE.RingGeometry(0.72, 1.0, 32);
-    this.sniperShotGeo = new THREE.SphereGeometry(0.26, 10, 10);
-    this.sniperShotMat = new THREE.MeshStandardMaterial({
-      color: PALETTE.enemyProjectile,
-      emissive: 0x3f648c,
-      emissiveIntensity: 0.45,
-      roughness: 0.35,
+    this.acolyteShotGeo = new THREE.OctahedronGeometry(0.26, 0);
+    this.acolyteShotMat = new THREE.MeshStandardMaterial({
+      color: 0x9bd3ff,
+      emissive: 0x4b87c4,
+      emissiveIntensity: 0.7,
+      roughness: 0.25,
       metalness: 0.1,
     });
-    this.aimLineGeo = new THREE.PlaneGeometry(0.14, 1);
+    this.aimLineGeo = new THREE.PlaneGeometry(0.15, 1);
   }
 
   public reset(): void {
@@ -155,35 +158,38 @@ export class EnemyManager {
     mode: 'gate' | 'ring',
     onGatePulse?: (gateIndex: number, duration: number) => void,
   ): void {
-    const duration = kind === 'boss' ? 1.4 : mode === 'gate' ? 0.95 : 1.15;
-    let spawnX = 0;
-    let spawnZ = 0;
+    // Dune Jackals hunt in coordinated packs of 2-3 from the same gate
+    const packSize = kind === 'jackal' ? (wave >= 3 ? 3 : 2) : 1;
+    const duration =
+      kind === 'warlord' ? 1.4 : mode === 'gate' ? 0.95 : 1.15;
+
+    let baseSpawnX = 0;
+    let baseSpawnZ = 0;
+    let tangentX = 1;
+    let tangentZ = 0;
 
     if (mode === 'gate') {
-      // Pick a rim spawn gate safely away from the player
       const candidates = SPAWN_GATES.map((gate, index) => ({
         gate,
         index,
         distSq:
           (gate.x - playerX) * (gate.x - playerX) +
           (gate.z - playerZ) * (gate.z - playerZ),
-      })).filter((c) => c.distSq >= SAFE_SPAWN_DISTANCE * SAFE_SPAWN_DISTANCE);
+      })).filter(
+        (c) => c.distSq >= SAFE_SPAWN_DISTANCE * SAFE_SPAWN_DISTANCE,
+      );
 
-      const pool = candidates.length > 0 ? candidates : SPAWN_GATES.map((gate, index) => ({
-        gate,
-        index,
-        distSq: 0,
-      }));
+      const pool =
+        candidates.length > 0
+          ? candidates
+          : SPAWN_GATES.map((gate, index) => ({ gate, index, distSq: 0 }));
       const chosen = pool[Math.floor(Math.random() * pool.length)];
-      // Slight tangential jitter right in front of the gate
-      const tangentX = -Math.sin(chosen.gate.angle);
-      const tangentZ = Math.cos(chosen.gate.angle);
-      const jitter = (Math.random() - 0.5) * 1.4;
-      spawnX = chosen.gate.x - Math.cos(chosen.gate.angle) * 0.65 + tangentX * jitter;
-      spawnZ = chosen.gate.z - Math.sin(chosen.gate.angle) * 0.65 + tangentZ * jitter;
+      tangentX = -Math.sin(chosen.gate.angle);
+      tangentZ = Math.cos(chosen.gate.angle);
+      baseSpawnX = chosen.gate.x - Math.cos(chosen.gate.angle) * 0.7;
+      baseSpawnZ = chosen.gate.z - Math.sin(chosen.gate.angle) * 0.7;
       onGatePulse?.(chosen.index, duration);
     } else {
-      // Mid-arena ambush ground ring — never on top of player or pillars
       let found = false;
       for (let attempt = 0; attempt < 16; attempt++) {
         const angle = Math.random() * Math.PI * 2;
@@ -191,59 +197,74 @@ export class EnemyManager {
         const cx = Math.cos(angle) * dist;
         const cz = Math.sin(angle) * dist;
         if (this.isSafeSpawnPoint(cx, cz, playerX, playerZ)) {
-          spawnX = cx;
-          spawnZ = cz;
+          baseSpawnX = cx;
+          baseSpawnZ = cz;
           found = true;
           break;
         }
       }
       if (!found) {
-        // Fallback opposite side of player
-        const awayAngle = Math.atan2(-playerZ, -playerX) + (Math.random() - 0.5) * 0.8;
-        spawnX = Math.cos(awayAngle) * (ARENA_RADIUS - 3);
-        spawnZ = Math.sin(awayAngle) * (ARENA_RADIUS - 3);
+        const awayAngle =
+          Math.atan2(-playerZ, -playerX) + (Math.random() - 0.5) * 0.8;
+        baseSpawnX = Math.cos(awayAngle) * (ARENA_RADIUS - 3);
+        baseSpawnZ = Math.sin(awayAngle) * (ARENA_RADIUS - 3);
       }
     }
 
     const color =
-      kind === 'boss' ? PALETTE.boss : PALETTE.spawnWarning;
-    const scale = kind === 'boss' ? 1.85 : kind === 'brute' ? 1.25 : 0.95;
+      kind === 'warlord'
+        ? PALETTE.warlord
+        : kind === 'viper'
+          ? PALETTE.viper
+          : PALETTE.spawnWarning;
+    const scale =
+      kind === 'warlord'
+        ? 1.9
+        : kind === 'juggernaut' || kind === 'scorpion'
+          ? 1.25
+          : 0.92;
 
-    const ringMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.78,
-      side: THREE.DoubleSide,
-    });
-    const ringMesh = new THREE.Mesh(this.warningRingGeo, ringMat);
-    ringMesh.rotation.x = -Math.PI / 2;
-    ringMesh.position.set(spawnX, 0.04, spawnZ);
-    ringMesh.scale.setScalar(scale);
-    this.scene.add(ringMesh);
+    for (let i = 0; i < packSize; i++) {
+      const spread = (i - (packSize - 1) / 2) * 1.25;
+      const sx = baseSpawnX + tangentX * spread;
+      const sz = baseSpawnZ + tangentZ * spread;
 
-    const fillMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.28,
-      side: THREE.DoubleSide,
-    });
-    const fillMesh = new THREE.Mesh(this.warningFillGeo, fillMat);
-    fillMesh.rotation.x = -Math.PI / 2;
-    fillMesh.position.set(spawnX, 0.035, spawnZ);
-    fillMesh.scale.setScalar(0.05);
-    this.scene.add(fillMesh);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+      });
+      const ringMesh = new THREE.Mesh(this.warningRingGeo, ringMat);
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.set(sx, 0.04, sz);
+      ringMesh.scale.setScalar(scale);
+      this.scene.add(ringMesh);
 
-    this.pendingSpawns.push({
-      kind,
-      wave,
-      x: spawnX,
-      z: spawnZ,
-      timer: duration,
-      duration,
-      ringMesh,
-      fillMesh,
-      fillMat,
-    });
+      const fillMat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+      });
+      const fillMesh = new THREE.Mesh(this.warningFillGeo, fillMat);
+      fillMesh.rotation.x = -Math.PI / 2;
+      fillMesh.position.set(sx, 0.035, sz);
+      fillMesh.scale.setScalar(0.05);
+      this.scene.add(fillMesh);
+
+      this.pendingSpawns.push({
+        kind,
+        wave,
+        x: sx,
+        z: sz,
+        timer: duration + i * 0.08,
+        duration: duration + i * 0.08,
+        ringMesh,
+        fillMesh,
+        fillMat,
+      });
+    }
   }
 
   public damageEnemy(
@@ -254,19 +275,35 @@ export class EnemyManager {
   ): boolean {
     enemy.hp -= amount;
     enemy.hitFlashTimer = 0.11;
-    enemy.popScale = 1.26;
-    const kbResist = enemy.kind === 'boss' ? 0.2 : enemy.kind === 'brute' ? 0.45 : 1;
+    enemy.popScale = 1.22;
+    const kbResist =
+      enemy.kind === 'warlord'
+        ? 0.15
+        : enemy.kind === 'juggernaut'
+          ? 0.3
+          : enemy.kind === 'scorpion'
+            ? 0.55
+            : 1;
     enemy.vx += knockbackX * kbResist;
     enemy.vz += knockbackZ * kbResist;
 
     if (enemy.hp <= 0) {
-      this.spawnDeathBurst(enemy.x, enemy.z, enemy.baseColor, enemy.kind === 'boss' ? 12 : 6);
-      if (enemy.kind === 'brute' || enemy.kind === 'boss') {
+      this.spawnDeathBurst(
+        enemy.x,
+        enemy.z,
+        enemy.baseColor,
+        enemy.kind === 'warlord' ? 14 : 6,
+      );
+      if (
+        enemy.kind === 'juggernaut' ||
+        enemy.kind === 'scorpion' ||
+        enemy.kind === 'warlord'
+      ) {
         this.spawnImpactRing(
           enemy.x,
           enemy.z,
           enemy.baseColor,
-          enemy.kind === 'boss' ? 4.2 : 2.2,
+          enemy.kind === 'warlord' ? 4.5 : 2.3,
         );
       }
       this.removeEnemy(enemy);
@@ -334,7 +371,7 @@ export class EnemyManager {
     playerZ: number,
     beaconConverge: boolean,
     dt: number,
-    onSniperFire?: () => void,
+    onAcolyteFire?: () => void,
   ): void {
     // 1. Update telegraphed pending spawns
     for (let i = this.pendingSpawns.length - 1; i >= 0; i--) {
@@ -342,7 +379,11 @@ export class EnemyManager {
       p.timer -= dt;
       const progress = Math.min(1, 1 - p.timer / p.duration);
       const targetScale =
-        p.kind === 'boss' ? 1.85 : p.kind === 'brute' ? 1.25 : 0.95;
+        p.kind === 'warlord'
+          ? 1.9
+          : p.kind === 'juggernaut' || p.kind === 'scorpion'
+            ? 1.25
+            : 0.92;
       p.fillMesh.scale.setScalar(Math.max(0.05, progress * targetScale));
       p.fillMat.opacity = 0.22 + progress * 0.35;
 
@@ -357,44 +398,68 @@ export class EnemyManager {
     }
 
     // 2. Update active enemies
-    const convergeBoost = beaconConverge ? 1.2 : 1.0;
+    const convergeBoost = beaconConverge ? 1.18 : 1.0;
 
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
+      e.behaviorPhase += dt;
+
       const dx = playerX - e.x;
       const dz = playerZ - e.z;
       const dist = Math.hypot(dx, dz) || 1;
+      const dirX = dx / dist;
+      const dirZ = dz / dist;
 
-      let targetVx = (dx / dist) * e.speed * convergeBoost;
-      let targetVz = (dz / dist) * e.speed * convergeBoost;
+      let targetVx = dirX * e.speed * convergeBoost;
+      let targetVz = dirZ * e.speed * convergeBoost;
 
-      // Sniper keeps mid-range distance & telegraphs aimed shots
-      if (e.kind === 'sniper') {
+      if (e.kind === 'viper') {
+        // S-curve serpentine weaving perpendicular to pursuit vector
+        const waveSide = Math.sin(e.behaviorPhase * 5.2) * 0.72;
+        const perpX = -dirZ;
+        const perpZ = dirX;
+        targetVx = (dirX + perpX * waveSide) * e.speed * convergeBoost;
+        targetVz = (dirZ + perpZ * waveSide) * e.speed * convergeBoost;
+      } else if (e.kind === 'scorpion') {
+        // Periodic short-range pincer lunge burst
+        if (e.lungeTimer > 0) {
+          e.lungeTimer -= dt;
+          targetVx = dirX * e.speed * 2.15;
+          targetVz = dirZ * e.speed * 2.15;
+        } else {
+          e.lungeCooldown -= dt;
+          if (e.lungeCooldown <= 0 && dist < 6.8 && dist > 2.2) {
+            e.lungeTimer = 0.38;
+            e.lungeCooldown = 2.8;
+            e.popScale = 1.2;
+          }
+        }
+      } else if (e.kind === 'acolyte') {
+        // Sun-Cult Acolyte keeps range & telegraphs aimed arcane bolts
         if (e.telegraphTimer > 0) {
           targetVx = 0;
           targetVz = 0;
           e.telegraphTimer -= dt;
-          this.updateSniperLine(e, dist);
+          this.updateAcolyteLine(e, dist);
           if (e.telegraphTimer <= 0) {
-            this.fireSniperShot(e);
-            onSniperFire?.();
+            this.fireAcolyteShot(e);
+            onAcolyteFire?.();
             e.attackCooldown = 3.1;
             if (e.aimLine) e.aimLine.visible = false;
           }
         } else {
-          if (dist < 8.2) {
-            targetVx = -(dx / dist) * e.speed * 0.7;
-            targetVz = -(dz / dist) * e.speed * 0.7;
-          } else if (dist < 12.2) {
-            // Strafe gently around player
-            targetVx = -(dz / dist) * e.speed * 0.65;
-            targetVz = (dx / dist) * e.speed * 0.65;
+          if (dist < 8.4) {
+            targetVx = -dirX * e.speed * 0.7;
+            targetVz = -dirZ * e.speed * 0.7;
+          } else if (dist < 12.6) {
+            targetVx = -dirZ * e.speed * 0.65;
+            targetVz = dirX * e.speed * 0.65;
           }
           e.attackCooldown -= dt;
-          if (e.attackCooldown <= 0 && dist < 15.5) {
+          if (e.attackCooldown <= 0 && dist < 16) {
             e.telegraphTimer = 1.05;
-            e.aimDirX = dx / dist;
-            e.aimDirZ = dz / dist;
+            e.aimDirX = dirX;
+            e.aimDirZ = dirZ;
             if (e.aimLine) e.aimLine.visible = true;
           }
         }
@@ -448,33 +513,32 @@ export class EnemyManager {
         e.z = (e.z / r) * maxDist;
       }
 
-      // Walk bob & orientation
-      e.bobPhase += dt * (e.kind === 'flanker' ? 14 : 8.5);
-      const bob = Math.abs(Math.sin(e.bobPhase)) * (e.kind === 'boss' ? 0.14 : 0.09);
-      e.group.position.set(e.x, bob, e.z);
+      e.rig.root.position.set(e.x, 0, e.z);
 
       const moveSpeed = Math.hypot(e.vx, e.vz);
-      if (moveSpeed > 0.25) {
-        e.group.rotation.y = Math.atan2(e.vx, e.vz);
-        e.group.rotation.x = Math.min(0.18, moveSpeed * 0.025);
-      } else {
-        e.group.rotation.x *= 0.85;
+      if (e.kind === 'acolyte' && e.telegraphTimer > 0) {
+        e.rig.root.rotation.y = Math.atan2(e.aimDirX, e.aimDirZ);
+      } else if (moveSpeed > 0.25) {
+        e.rig.root.rotation.y = Math.atan2(e.vx, e.vz);
       }
+
+      // Character-specific procedural animation
+      e.rig.updateAnim(moveSpeed, dt);
 
       // Scale-pop recovery
       e.popScale += (1 - e.popScale) * Math.min(1, dt * 14);
-      e.group.scale.setScalar(e.popScale);
+      e.rig.root.scale.setScalar(e.popScale);
 
       // Hit-flash feedback
       if (e.hitFlashTimer > 0) {
         e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
-        e.primaryMaterial.color.setHex(PALETTE.hitFlash);
-        e.primaryMaterial.emissive.setHex(e.baseColor);
-        e.primaryMaterial.emissiveIntensity = 0.45;
-      } else {
-        e.primaryMaterial.color.setHex(e.baseColor);
-        e.primaryMaterial.emissive.setHex(0x000000);
-        e.primaryMaterial.emissiveIntensity = 0;
+        if (!e.wasFlashing) {
+          e.rig.setHitFlash(true);
+          e.wasFlashing = true;
+        }
+      } else if (e.wasFlashing) {
+        e.rig.setHitFlash(false);
+        e.wasFlashing = false;
       }
 
       if (e.shieldHitCooldown > 0) {
@@ -482,7 +546,7 @@ export class EnemyManager {
       }
     }
 
-    // 3. Update enemy sniper projectiles (blocked by sandstone pillars!)
+    // 3. Update enemy arcane projectiles (blocked by sandstone cover pillars)
     const maxShotDistSq = (ARENA_RADIUS + 2) * (ARENA_RADIUS + 2);
     for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
       const ep = this.enemyProjectiles[i];
@@ -491,6 +555,7 @@ export class EnemyManager {
       ep.z += ep.vz * dt;
       ep.mesh.position.x = ep.x;
       ep.mesh.position.z = ep.z;
+      ep.mesh.rotation.y += dt * 7;
 
       let blocked = false;
       for (const obs of ARENA_OBSTACLES) {
@@ -503,7 +568,11 @@ export class EnemyManager {
         }
       }
 
-      if (blocked || ep.life <= 0 || ep.x * ep.x + ep.z * ep.z > maxShotDistSq) {
+      if (
+        blocked ||
+        ep.life <= 0 ||
+        ep.x * ep.x + ep.z * ep.z > maxShotDistSq
+      ) {
         this.removeEnemyProjectileAt(i);
       }
     }
@@ -551,19 +620,12 @@ export class EnemyManager {
     z: number,
   ): void {
     const cfg = ENEMY_CONFIGS[kind];
-    const primaryMaterial = new THREE.MeshStandardMaterial({
-      color: cfg.color,
-      roughness: 0.74,
-      metalness: 0.05,
-      flatShading: true,
-    });
-
-    const group = this.buildEnemySilhouette(kind, primaryMaterial);
-    group.position.set(x, 0, z);
-    this.scene.add(group);
+    const rig = buildEnemyRig(kind);
+    rig.root.position.set(x, 0, z);
+    this.scene.add(rig.root);
 
     let aimLine: THREE.Mesh | null = null;
-    if (kind === 'sniper') {
+    if (kind === 'acolyte') {
       const lineMat = new THREE.MeshBasicMaterial({
         color: PALETTE.enemyProjectile,
         transparent: true,
@@ -577,15 +639,14 @@ export class EnemyManager {
       this.scene.add(aimLine);
     }
 
-    const hpScale = 1 + Math.floor((wave - 1) / 3) * 0.38;
-    const speedScale = 1 + Math.min(wave - 1, 12) * 0.04;
+    const hpScale = 1 + Math.floor((wave - 1) / 3) * 0.36;
+    const speedScale = 1 + Math.min(wave - 1, 12) * 0.038;
     const maxHp = Math.max(1, Math.round(cfg.hp * hpScale));
 
     this.enemies.push({
       id: this.nextId++,
       kind,
-      group,
-      primaryMaterial,
+      rig,
       x,
       z,
       vx: 0,
@@ -598,10 +659,13 @@ export class EnemyManager {
       xp: cfg.xp,
       baseColor: cfg.color,
       hitFlashTimer: 0,
+      wasFlashing: false,
       popScale: 0.22,
       shieldHitCooldown: 0,
-      bobPhase: Math.random() * Math.PI * 2,
-      attackCooldown: 1.6 + Math.random() * 0.8,
+      behaviorPhase: Math.random() * Math.PI * 2,
+      lungeTimer: 0,
+      lungeCooldown: 1.8 + Math.random() * 1.2,
+      attackCooldown: 1.5 + Math.random() * 0.8,
       telegraphTimer: 0,
       aimDirX: 0,
       aimDirZ: 1,
@@ -609,91 +673,7 @@ export class EnemyManager {
     });
   }
 
-  private buildEnemySilhouette(
-    kind: EnemyKind,
-    mat: THREE.MeshStandardMaterial,
-  ): THREE.Group {
-    const group = new THREE.Group();
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: 0xf4efe6,
-      roughness: 0.65,
-      metalness: 0.05,
-      flatShading: true,
-    });
-
-    if (kind === 'chaser') {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.92, 0.92), mat);
-      body.position.y = 0.48;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      group.add(body);
-
-      const crest = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.42, 4), trimMat);
-      crest.position.set(0, 1.12, 0);
-      crest.castShadow = true;
-      group.add(crest);
-    } else if (kind === 'flanker') {
-      const dart = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.25, 5), mat);
-      dart.rotation.x = Math.PI / 2;
-      dart.position.y = 0.56;
-      dart.castShadow = true;
-      dart.receiveShadow = true;
-      group.add(dart);
-
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.12, 0.34), trimMat);
-      wing.position.set(0, 0.54, -0.15);
-      wing.castShadow = true;
-      group.add(wing);
-    } else if (kind === 'brute') {
-      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.92, 1.28, 8), mat);
-      torso.position.y = 0.66;
-      torso.castShadow = true;
-      torso.receiveShadow = true;
-      group.add(torso);
-
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.82, 0.36, 8), trimMat);
-      cap.position.y = 1.44;
-      cap.castShadow = true;
-      group.add(cap);
-    } else if (kind === 'sniper') {
-      const prism = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), mat);
-      prism.scale.set(0.85, 1.45, 0.85);
-      prism.position.y = 0.92;
-      prism.castShadow = true;
-      prism.receiveShadow = true;
-      group.add(prism);
-
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.07, 6, 18), trimMat);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = 0.92;
-      group.add(ring);
-    } else {
-      // Mini-Boss crowned monolith
-      const monolith = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.42, 2.0, 8), mat);
-      monolith.position.y = 1.02;
-      monolith.castShadow = true;
-      monolith.receiveShadow = true;
-      group.add(monolith);
-
-      const crown = new THREE.Mesh(
-        new THREE.TorusGeometry(0.95, 0.16, 8, 16),
-        new THREE.MeshStandardMaterial({
-          color: PALETTE.goldPickup,
-          emissive: 0xd99b26,
-          emissiveIntensity: 0.35,
-          roughness: 0.4,
-        }),
-      );
-      crown.rotation.x = Math.PI / 2;
-      crown.position.y = 2.24;
-      crown.castShadow = true;
-      group.add(crown);
-    }
-
-    return group;
-  }
-
-  private updateSniperLine(e: EnemyEntity, playerDist: number): void {
+  private updateAcolyteLine(e: EnemyEntity, playerDist: number): void {
     if (!e.aimLine) return;
     const len = Math.min(16, Math.max(4, playerDist + 2));
     e.aimLine.scale.set(1, len, 1);
@@ -705,10 +685,10 @@ export class EnemyManager {
     e.aimLine.rotation.z = -Math.atan2(e.aimDirX, e.aimDirZ);
   }
 
-  private fireSniperShot(e: EnemyEntity): void {
+  private fireAcolyteShot(e: EnemyEntity): void {
     const speed = 11.5;
-    const mesh = new THREE.Mesh(this.sniperShotGeo, this.sniperShotMat);
-    mesh.position.set(e.x, 0.78, e.z);
+    const mesh = new THREE.Mesh(this.acolyteShotGeo, this.acolyteShotMat);
+    mesh.position.set(e.x, 1.05, e.z);
     mesh.castShadow = true;
     this.scene.add(mesh);
 
@@ -746,8 +726,8 @@ export class EnemyManager {
   }
 
   private cleanupEnemy(enemy: EnemyEntity): void {
-    this.scene.remove(enemy.group);
-    enemy.primaryMaterial.dispose();
+    this.scene.remove(enemy.rig.root);
+    enemy.rig.dispose();
     if (enemy.aimLine) {
       this.scene.remove(enemy.aimLine);
       (enemy.aimLine.material as THREE.Material).dispose();

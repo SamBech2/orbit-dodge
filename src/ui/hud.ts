@@ -12,6 +12,7 @@ export interface HudCallbacks {
   onRestart: () => void;
   onPauseToggle: () => void;
   onMuteToggle: () => void;
+  onOpenShowcase: () => void;
   onSelectUpgrade: (id: UpgradeId) => void;
 }
 
@@ -97,6 +98,9 @@ export class HudController {
 
     this.requireEl('start-btn').addEventListener('click', () => {
       this.callbacks.onStart();
+    });
+    this.requireEl('showcase-open-btn').addEventListener('click', () => {
+      this.callbacks.onOpenShowcase();
     });
     this.requireEl('restart-btn').addEventListener('click', () => {
       this.callbacks.onRestart();

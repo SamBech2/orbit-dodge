@@ -11,6 +11,11 @@ import {
   PLAYER_RADIUS,
 } from '../game/constants';
 import type { InputVector, UpgradeId, UpgradeLevels } from '../game/types';
+import {
+  buildDuneRangerRig,
+  loadHeroGlbModel,
+  type CharacterRig,
+} from './models';
 
 export interface ShieldOrbPosition {
   x: number;
@@ -37,9 +42,7 @@ export class Player {
   };
 
   private readonly characterPivot = new THREE.Group();
-  private readonly bodyMaterial: THREE.MeshStandardMaterial;
-  private readonly mantleMaterial: THREE.MeshStandardMaterial;
-  private readonly haloMesh: THREE.Mesh;
+  private rig: CharacterRig;
   private readonly muzzleFlash: THREE.Mesh;
   private readonly muzzleFlashMat: THREE.MeshBasicMaterial;
   private readonly targetReticle: THREE.Mesh;
@@ -56,88 +59,39 @@ export class Player {
   private invulnTimer = 0;
   private hitFlashTimer = 0;
   private muzzleTimer = 0;
+  private attackPulse = 0;
   private popScale = 1;
   private shieldAngle = 0;
   private facingAngle = 0;
-  private walkTime = 0;
   private novaCooldown = 0;
   private novaAnimTimer = 0;
   private novaAnimRadius = 5.5;
+  private wasFlashing = false;
 
   constructor(scene: THREE.Scene) {
-    this.bodyMaterial = new THREE.MeshStandardMaterial({
-      color: PALETTE.player,
-      roughness: 0.68,
-      metalness: 0.05,
-    });
-    this.mantleMaterial = new THREE.MeshStandardMaterial({
-      color: PALETTE.playerMantle,
-      roughness: 0.78,
-      metalness: 0.04,
-      flatShading: true,
-    });
+    // Procedural articulated Dune Ranger default rig
+    this.rig = buildDuneRangerRig();
+    this.characterPivot.add(this.rig.root);
 
-    // Core body capsule
-    const bodyGeo = new THREE.CapsuleGeometry(0.4, 0.44, 8, 16);
-    const bodyMesh = new THREE.Mesh(bodyGeo, this.bodyMaterial);
-    bodyMesh.position.y = 0.72;
-    bodyMesh.castShadow = true;
-    bodyMesh.receiveShadow = true;
-    this.characterPivot.add(bodyMesh);
-
-    // Stylized low-poly mantle / cape skirt
-    const mantleGeo = new THREE.ConeGeometry(0.62, 0.72, 7);
-    const mantleMesh = new THREE.Mesh(mantleGeo, this.mantleMaterial);
-    mantleMesh.position.y = 0.42;
-    mantleMesh.castShadow = true;
-    mantleMesh.receiveShadow = true;
-    this.characterPivot.add(mantleMesh);
-
-    // Cream visor nose
-    const noseGeo = new THREE.SphereGeometry(0.17, 12, 12);
-    const noseMat = new THREE.MeshStandardMaterial({
-      color: PALETTE.playerAccent,
-      roughness: 0.55,
-      metalness: 0.04,
-    });
-    const noseMesh = new THREE.Mesh(noseGeo, noseMat);
-    noseMesh.position.set(0, 0.84, 0.36);
-    noseMesh.castShadow = true;
-    this.characterPivot.add(noseMesh);
-
-    // Floating pastel sun-halo above head
-    const haloGeo = new THREE.TorusGeometry(0.32, 0.045, 8, 24);
-    const haloMat = new THREE.MeshStandardMaterial({
-      color: PALETTE.goldPickup,
-      emissive: 0xd99b26,
-      emissiveIntensity: 0.35,
-      roughness: 0.4,
-      metalness: 0.1,
-    });
-    this.haloMesh = new THREE.Mesh(haloGeo, haloMat);
-    this.haloMesh.rotation.x = Math.PI / 2;
-    this.haloMesh.position.y = 1.42;
-    this.characterPivot.add(this.haloMesh);
-
-    // Muzzle flash sphere at front
+    // Muzzle flash glow at bow tip
     const flashGeo = new THREE.SphereGeometry(0.24, 10, 10);
     this.muzzleFlashMat = new THREE.MeshBasicMaterial({
-      color: 0xfff1d6,
+      color: 0xffe9b5,
       transparent: true,
       opacity: 0,
     });
     this.muzzleFlash = new THREE.Mesh(flashGeo, this.muzzleFlashMat);
-    this.muzzleFlash.position.set(0, 0.78, 0.68);
+    this.muzzleFlash.position.set(0, 1.02, 0.85);
     this.characterPivot.add(this.muzzleFlash);
 
     this.group.add(this.characterPivot);
 
     // Subtle ground ring under player
-    const baseRingGeo = new THREE.RingGeometry(0.62, 0.76, 32);
+    const baseRingGeo = new THREE.RingGeometry(0.66, 0.8, 32);
     const baseRingMat = new THREE.MeshBasicMaterial({
       color: PALETTE.player,
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.36,
       side: THREE.DoubleSide,
     });
     const baseRing = new THREE.Mesh(baseRingGeo, baseRingMat);
@@ -187,7 +141,7 @@ export class Player {
     this.novaRing.visible = false;
     scene.add(this.novaRing);
 
-    // Auto-aim target lock reticle (lives in world space under locked enemy)
+    // Auto-aim target lock reticle
     const reticleGeo = new THREE.RingGeometry(0.75, 0.96, 24);
     const reticleMat = new THREE.MeshBasicMaterial({
       color: PALETTE.player,
@@ -202,6 +156,18 @@ export class Player {
     scene.add(this.targetReticle);
 
     scene.add(this.group);
+
+    // Seamless async upgrade to custom .glb if present in public/assets/models/desert-warrior.glb
+    void this.tryLoadCustomGlb();
+  }
+
+  private async tryLoadCustomGlb(): Promise<void> {
+    const customRig = await loadHeroGlbModel();
+    if (!customRig) return;
+    this.characterPivot.remove(this.rig.root);
+    this.rig.dispose();
+    this.rig = customRig;
+    this.characterPivot.add(this.rig.root);
   }
 
   public reset(): void {
@@ -212,9 +178,9 @@ export class Player {
     this.invulnTimer = 0;
     this.hitFlashTimer = 0;
     this.muzzleTimer = 0;
+    this.attackPulse = 0;
     this.popScale = 1;
     this.facingAngle = 0;
-    this.walkTime = 0;
     this.novaCooldown = 2.5;
     this.novaAnimTimer = 0;
     this.novaRing.visible = false;
@@ -229,15 +195,15 @@ export class Player {
       vitality: 0,
       sunstoneNova: 0,
     };
-    this.bodyMaterial.color.setHex(PALETTE.player);
-    this.bodyMaterial.emissive.setHex(0x000000);
+    this.rig.setHitFlash(false);
+    this.wasFlashing = false;
     this.characterPivot.visible = true;
     this.syncShieldOrbs();
   }
 
   public applyUpgrade(id: UpgradeId): void {
     this.upgrades[id] += 1;
-    this.triggerPop(1.28);
+    this.triggerPop(1.24);
     if (id === 'orbitShield') {
       this.syncShieldOrbs();
     } else if (id === 'vitality') {
@@ -251,7 +217,7 @@ export class Player {
   public heal(amount = 1): boolean {
     if (this.hp >= this.maxHp) return false;
     this.hp = Math.min(this.maxHp, this.hp + amount);
-    this.triggerPop(1.22);
+    this.triggerPop(1.2);
     return true;
   }
 
@@ -282,9 +248,10 @@ export class Player {
 
   public triggerMuzzleFlash(): void {
     this.muzzleTimer = 0.08;
+    this.attackPulse = 1.0;
   }
 
-  public triggerPop(scale = 1.2): void {
+  public triggerPop(scale = 1.18): void {
     this.popScale = Math.max(this.popScale, scale);
   }
 
@@ -332,7 +299,7 @@ export class Player {
     this.hp = Math.max(0, this.hp - amount);
     this.invulnTimer = PLAYER_INVULN_DURATION;
     this.hitFlashTimer = 0.18;
-    this.triggerPop(1.34);
+    this.triggerPop(1.28);
     return true;
   }
 
@@ -375,20 +342,14 @@ export class Player {
 
     if (moveMag > 0.06) {
       this.facingAngle = Math.atan2(input.x, input.z);
-      this.walkTime += dt * (9.5 + moveMag * 4);
     }
 
     this.group.position.set(this.position.x, 0, this.position.z);
     this.group.rotation.y = this.facingAngle;
 
-    // Walk bob & forward tilt animation
-    const bob = moveMag > 0.06 ? Math.abs(Math.sin(this.walkTime)) * 0.12 : 0;
-    this.characterPivot.position.y = bob;
-    const targetTilt = moveMag * 0.16;
-    this.characterPivot.rotation.x +=
-      (targetTilt - this.characterPivot.rotation.x) * Math.min(1, dt * 12);
-
-    this.haloMesh.position.y = 1.42 + Math.sin(performance.now() * 0.004) * 0.05;
+    // Animate Dune Ranger rig (or custom GLB AnimationMixer)
+    this.attackPulse = Math.max(0, this.attackPulse - dt * 5.2);
+    this.rig.updateAnim(moveMag * speed, dt, this.attackPulse);
 
     // Smooth scale-pop recovery
     this.popScale += (1 - this.popScale) * Math.min(1, dt * 14);
@@ -419,13 +380,13 @@ export class Player {
     // Hit flash & invulnerability blink
     if (this.hitFlashTimer > 0) {
       this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
-      this.bodyMaterial.color.setHex(PALETTE.hitFlash);
-      this.bodyMaterial.emissive.setHex(PALETTE.player);
-      this.bodyMaterial.emissiveIntensity = 0.55;
-    } else {
-      this.bodyMaterial.color.setHex(PALETTE.player);
-      this.bodyMaterial.emissive.setHex(0x000000);
-      this.bodyMaterial.emissiveIntensity = 0;
+      if (!this.wasFlashing) {
+        this.rig.setHitFlash(true);
+        this.wasFlashing = true;
+      }
+    } else if (this.wasFlashing) {
+      this.rig.setHitFlash(false);
+      this.wasFlashing = false;
     }
 
     if (this.invulnTimer > 0) {
@@ -477,7 +438,7 @@ export class Player {
       const a = (i / count) * Math.PI * 2;
       this.shieldOrbs[i].position.set(
         Math.cos(a) * this.shieldOrbitRadius,
-        0.72,
+        0.82,
         Math.sin(a) * this.shieldOrbitRadius,
       );
     }
