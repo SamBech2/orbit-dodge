@@ -11,6 +11,7 @@ import {
   createOceanWaterMaterial,
   createRainforestTerrainMaterial,
   createTundraTerrainMaterial,
+  createVolcanicTerrainMaterial,
 } from './terrainShader';
 import {
   createBannerTexture,
@@ -101,8 +102,9 @@ export function buildBiomeWorld(
     case 'alpine':
       buildAlpineBiome(config, ctx);
       break;
-    // Phase 3 hook: volcanic
     case 'volcanic':
+      buildVolcanicBiome(config, ctx);
+      break;
     default:
       buildDesertBiome(config, ctx);
       break;
@@ -1186,6 +1188,287 @@ function createAlpinePine(
     ctx.swayProps.push(foliage);
   }
   return pine;
+}
+
+/**
+ * Generates cracked dark-basalt flagstones with glowing ember micro-fissures for Volcanic Eruption.
+ */
+function createVolcanicBasaltFlagstoneTextures(): MaterialTexturePair {
+  const size = 512;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const ctx = colorCanvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d')!;
+
+  // Deep obsidian-ash mortar seams warmed faintly from below
+  ctx.fillStyle = '#3b1c17';
+  ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#2c2c2c';
+  bCtx.fillRect(0, 0, size, size);
+
+  const rows = 8;
+  const rowH = size / rows;
+  const palette = ['#2a2329', '#32292f', '#241e24', '#382c30', '#2d242a'];
+
+  let seed = 6617;
+  const rand = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  for (let row = 0; row < rows; row++) {
+    const cols = 4;
+    const colW = size / cols;
+    const offset = (row % 2) * (colW * 0.5);
+    for (let col = -1; col <= cols; col++) {
+      const x = col * colW + offset;
+      const y = row * rowH;
+      const pad = 4;
+
+      ctx.fillStyle = palette[Math.floor(rand() * palette.length)];
+      ctx.fillRect(x + pad, y + pad, colW - pad * 2, rowH - pad * 2);
+
+      // Subtle warm ember-lit top stone bevel
+      ctx.fillStyle = 'rgba(255, 168, 108, 0.14)';
+      ctx.fillRect(x + pad, y + pad, colW - pad * 2, 3);
+
+      // Deep volcanic obsidian shadow edge
+      ctx.fillStyle = 'rgba(12, 6, 10, 0.36)';
+      ctx.fillRect(x + pad, y + rowH - pad - 4, colW - pad * 2, 4);
+
+      const bVal = 176 + Math.floor(rand() * 52);
+      bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      bCtx.fillRect(x + pad, y + pad, colW - pad * 2, rowH - pad * 2);
+    }
+  }
+
+  // Subtle glowing magma-ember hairline fractures across the dark basalt slabs
+  ctx.strokeStyle = 'rgba(255, 114, 42, 0.44)';
+  ctx.lineWidth = 1.7;
+  bCtx.strokeStyle = '#3c3c3c';
+  bCtx.lineWidth = 1.8;
+  for (let i = 0; i < 18; i++) {
+    let fx = rand() * size;
+    let fy = rand() * size;
+    ctx.beginPath();
+    bCtx.beginPath();
+    ctx.moveTo(fx, fy);
+    bCtx.moveTo(fx, fy);
+    for (let seg = 0; seg < 4; seg++) {
+      fx += (rand() - 0.5) * 52;
+      fy += (rand() - 0.5) * 52;
+      ctx.lineTo(fx, fy);
+      bCtx.lineTo(fx, fy);
+    }
+    ctx.stroke();
+    bCtx.stroke();
+  }
+
+  // Fine charred volcanic ash & glossy obsidian speckle grain
+  for (let i = 0; i < 2800; i++) {
+    const gx = rand() * size;
+    const gy = rand() * size;
+    const pick = rand();
+    ctx.fillStyle =
+      pick > 0.72
+        ? 'rgba(195, 145, 128, 0.12)'
+        : pick > 0.32
+          ? 'rgba(14, 10, 14, 0.22)'
+          : 'rgba(255, 134, 62, 0.08)';
+    ctx.fillRect(gx, gy, 2, 2);
+  }
+
+  const map = new THREE.CanvasTexture(colorCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(9, 9);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.needsUpdate = true;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(9, 9);
+  bumpMap.needsUpdate = true;
+
+  return { map, bumpMap };
+}
+
+/**
+ * Generates a tattered charred-crimson & molten-gold forge banner texture for Volcanic archways.
+ */
+function createVolcanicBannerTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#4f1314');
+  grad.addColorStop(0.55, '#8c1f1c');
+  grad.addColorStop(0.85, '#3b1114');
+  grad.addColorStop(1, '#1a0a0c');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Glowing molten-gold border trim
+  ctx.fillStyle = '#ffb347';
+  ctx.fillRect(10, 0, 5, h);
+  ctx.fillRect(w - 15, 0, 5, h);
+  ctx.fillRect(10, 14, w - 20, 6);
+  ctx.fillRect(10, h - 42, w - 20, 5);
+
+  // Stylized molten-gold forge-flame emblem
+  ctx.save();
+  ctx.translate(w / 2, h * 0.43);
+  ctx.strokeStyle = '#ffcf66';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.moveTo(0, -38);
+  ctx.lineTo(24, 0);
+  ctx.lineTo(0, 38);
+  ctx.lineTo(-24, 0);
+  ctx.closePath();
+  ctx.stroke();
+
+  ctx.fillStyle = '#ff7d2e';
+  ctx.beginPath();
+  ctx.moveTo(0, -24);
+  ctx.lineTo(13, 2);
+  ctx.lineTo(0, 22);
+  ctx.lineTo(-13, 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Scorched jagged tattered bottom hem
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath();
+  ctx.moveTo(0, h);
+  ctx.lineTo(w * 0.18, h - 24);
+  ctx.lineTo(w * 0.34, h - 8);
+  ctx.lineTo(w * 0.5, h - 38);
+  ctx.lineTo(w * 0.68, h - 12);
+  ctx.lineTo(w * 0.84, h - 28);
+  ctx.lineTo(w, h);
+  ctx.closePath();
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates a vertically seamless glowing molten lava-fall texture for Volcanic cliff cascades.
+ */
+function createLavaFlowTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const bg = ctx.createLinearGradient(0, 0, w, 0);
+  bg.addColorStop(0, 'rgba(62, 18, 12, 0.12)');
+  bg.addColorStop(0.16, 'rgba(218, 56, 18, 0.88)');
+  bg.addColorStop(0.5, 'rgba(255, 198, 72, 0.98)');
+  bg.addColorStop(0.84, 'rgba(218, 56, 18, 0.88)');
+  bg.addColorStop(1, 'rgba(62, 18, 12, 0.12)');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  let seed = 8831;
+  const rand = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // Incandescent white-gold magma ribbons + dark cooling basalt slag streaks wrapping seamlessly
+  for (let i = 0; i < 44; i++) {
+    const sx = 12 + rand() * (w - 24);
+    const sy = rand() * h;
+    const sw = 3 + rand() * 7;
+    const sh = 24 + rand() * 64;
+    const pick = rand();
+    ctx.fillStyle =
+      pick > 0.52
+        ? `rgba(255, 242, 168, ${0.42 + rand() * 0.48})`
+        : pick > 0.24
+          ? `rgba(255, 92, 24, ${0.45 + rand() * 0.4})`
+          : `rgba(42, 18, 16, ${0.38 + rand() * 0.34})`;
+    ctx.fillRect(sx, sy, sw, sh);
+    if (sy + sh > h) {
+      ctx.fillRect(sx, sy - h, sw, sh);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates a churning glowing radial magma pool texture for the Forge Conduit & exterior lava basins.
+ */
+function createMagmaPoolTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const half = size / 2;
+
+  const grad = ctx.createRadialGradient(half, half, 8, half, half, half);
+  grad.addColorStop(0, '#fff5b8');
+  grad.addColorStop(0.32, '#ffae38');
+  grad.addColorStop(0.68, '#e84316');
+  grad.addColorStop(0.9, '#6e1912');
+  grad.addColorStop(1, '#2a1214');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Swirling convection arcs + cooling dark volcanic crust arcs
+  ctx.strokeStyle = 'rgba(255, 240, 170, 0.48)';
+  ctx.lineWidth = 4;
+  for (let r = 24; r < half - 14; r += 26) {
+    ctx.beginPath();
+    ctx.arc(half, half, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  let seed = 9199;
+  const rand = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 16; i++) {
+    const a = rand() * Math.PI * 2;
+    const dist = 36 + rand() * (half - 54);
+    const rx = half + Math.cos(a) * dist;
+    const ry = half + Math.sin(a) * dist;
+    ctx.fillStyle = 'rgba(38, 16, 18, 0.56)';
+    ctx.beginPath();
+    ctx.ellipse(rx, ry, 10 + rand() * 14, 5 + rand() * 6, a, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 // ============================================================================
@@ -6718,4 +7001,1260 @@ function buildAlpineBiome(config: BiomeConfig, ctx: BiomeBuildContext): void {
     pos.needsUpdate = true;
   });
 }
+
+// ============================================================================
+// BIOME 6: VOLCANIC ERUPTION (Obsidian Magma Caldera, Lava-Falls & Volcano)
+// ============================================================================
+
+function buildVolcanicBiome(config: BiomeConfig, ctx: BiomeBuildContext): void {
+  const { layout, atmosphere } = config;
+  const floorTex = createVolcanicBasaltFlagstoneTextures();
+  const stoneTex = createWeatheredStoneTextures();
+  const bannerTex = createVolcanicBannerTexture();
+  const lavaFlowTex = createLavaFlowTexture();
+  const magmaPoolTex = createMagmaPoolTexture();
+
+  ctx.track(floorTex.map);
+  ctx.track(floorTex.bumpMap);
+  ctx.track(stoneTex.map);
+  ctx.track(stoneTex.bumpMap);
+  ctx.track(bannerTex);
+  ctx.track(lavaFlowTex);
+  ctx.track(magmaPoolTex);
+
+  const obsidianMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x1d161f,
+      roughness: 0.24,
+      metalness: 0.36,
+      flatShading: true,
+    }),
+  );
+  const basaltMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x35292f,
+      bumpMap: stoneTex.bumpMap,
+      bumpScale: 0.14,
+      roughness: 0.88,
+      metalness: 0.08,
+      flatShading: true,
+    }),
+  );
+  const charredStoneMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x261d22,
+      bumpMap: stoneTex.bumpMap,
+      bumpScale: 0.12,
+      roughness: 0.9,
+      metalness: 0.06,
+      flatShading: true,
+    }),
+  );
+  const moltenGoldMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffb84d,
+      emissive: 0xe66218,
+      emissiveIntensity: 0.68,
+      roughness: 0.28,
+      metalness: 0.54,
+      flatShading: true,
+    }),
+  );
+  const moltenLavaMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0xff9238,
+      emissive: 0xff4c14,
+      emissiveIntensity: 1.05,
+      roughness: 0.22,
+      metalness: 0.12,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const forgeIronMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x3f2d28,
+      roughness: 0.44,
+      metalness: 0.62,
+      flatShading: true,
+    }),
+  );
+  const volcanicBannerMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      map: bannerTex,
+      transparent: true,
+      alphaTest: 0.25,
+      roughness: 0.8,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  // 1. Cracked Dark-Basalt Flagstone Disc + Inlaid Molten-Gold Forge-Compass Medallion + Jagged Obsidian Rim
+  const platformGeo = ctx.track(
+    new THREE.CylinderGeometry(ARENA_RADIUS + 0.9, ARENA_RADIUS + 3.0, 2.6, 80),
+  );
+  const platformMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      map: floorTex.map,
+      bumpMap: floorTex.bumpMap,
+      bumpScale: 0.11,
+      roughness: 0.84,
+      metalness: 0.1,
+    }),
+  );
+  const platform = new THREE.Mesh(platformGeo, platformMat);
+  platform.position.y = -1.3;
+  platform.receiveShadow = true;
+  ctx.root.add(platform);
+
+  const rimGeo = ctx.track(
+    new THREE.TorusGeometry(ARENA_RADIUS + 0.55, 0.58, 10, 80),
+  );
+  const rim = new THREE.Mesh(rimGeo, obsidianMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.14;
+  rim.receiveShadow = true;
+  rim.castShadow = true;
+  ctx.root.add(rim);
+
+  // Jagged glossy obsidian teeth & ember-crested shards encircling the outer volcanic rim
+  const rimShardGeo = ctx.track(new THREE.ConeGeometry(0.66, 2.4, 5));
+  for (let i = 0; i < 44; i++) {
+    const a = (i / 44) * Math.PI * 2;
+    const shard = new THREE.Mesh(
+      rimShardGeo,
+      i % 5 === 0 ? moltenGoldMat : i % 2 === 0 ? obsidianMat : basaltMat,
+    );
+    shard.position.set(
+      Math.cos(a) * (ARENA_RADIUS + 1.18),
+      0.58 + (i % 3) * 0.26,
+      Math.sin(a) * (ARENA_RADIUS + 1.18),
+    );
+    shard.rotation.set((i % 2 === 0 ? 1 : -1) * 0.18, a, 0.24);
+    shard.scale.set(0.85 + (i % 3) * 0.24, 0.8 + (i % 4) * 0.22, 0.85);
+    ctx.root.add(shard);
+  }
+
+  // Concentric inlaid glowing molten-gold forge rings
+  for (const [idx, r] of [19.0, 28.2, 37.0, ARENA_RADIUS - 1.0].entries()) {
+    const ringGeo = ctx.track(new THREE.RingGeometry(r - 0.17, r + 0.17, 80));
+    const ring = new THREE.Mesh(
+      ringGeo,
+      idx % 2 === 0 ? moltenGoldMat : moltenLavaMat,
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.02;
+    ctx.root.add(ring);
+  }
+
+  // Central Inlaid Glowing Molten-Gold Forge-Compass Medallion Plaza
+  const plazaGroup = new THREE.Group();
+  const plazaRadius = 8.6;
+  const plazaBaseGeo = ctx.track(new THREE.CircleGeometry(plazaRadius, 48));
+  const plazaBaseMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x221920,
+      roughness: 0.72,
+      metalness: 0.18,
+    }),
+  );
+  const plazaBase = new THREE.Mesh(plazaBaseGeo, plazaBaseMat);
+  plazaBase.rotation.x = -Math.PI / 2;
+  plazaBase.position.y = 0.015;
+  plazaBase.receiveShadow = true;
+  plazaGroup.add(plazaBase);
+
+  const plazaCurbGeo = ctx.track(
+    new THREE.TorusGeometry(plazaRadius, 0.18, 8, 48),
+  );
+  const plazaCurb = new THREE.Mesh(plazaCurbGeo, obsidianMat);
+  plazaCurb.rotation.x = Math.PI / 2;
+  plazaCurb.position.y = 0.05;
+  plazaGroup.add(plazaCurb);
+
+  const innerRingGeo = ctx.track(new THREE.RingGeometry(1.75, 2.25, 36));
+  const innerRing = new THREE.Mesh(innerRingGeo, moltenGoldMat);
+  innerRing.rotation.x = -Math.PI / 2;
+  innerRing.position.y = 0.028;
+  plazaGroup.add(innerRing);
+
+  const midFurnaceRingGeo = ctx.track(new THREE.RingGeometry(4.4, 4.86, 48));
+  const midFurnaceRing = new THREE.Mesh(midFurnaceRingGeo, moltenLavaMat);
+  midFurnaceRing.rotation.x = -Math.PI / 2;
+  midFurnaceRing.position.y = 0.026;
+  plazaGroup.add(midFurnaceRing);
+
+  const outerRingGeo = ctx.track(new THREE.RingGeometry(6.9, 7.34, 48));
+  const outerRing = new THREE.Mesh(outerRingGeo, moltenGoldMat);
+  outerRing.rotation.x = -Math.PI / 2;
+  outerRing.position.y = 0.028;
+  plazaGroup.add(outerRing);
+
+  const forgeSpokeGeo = ctx.track(new THREE.PlaneGeometry(0.26, 15.2));
+  for (let i = 0; i < 8; i++) {
+    const spoke = new THREE.Mesh(
+      forgeSpokeGeo,
+      i % 2 === 0 ? moltenGoldMat : moltenLavaMat,
+    );
+    spoke.rotation.x = -Math.PI / 2;
+    spoke.rotation.z = (i / 8) * Math.PI;
+    spoke.position.y = 0.025;
+    plazaGroup.add(spoke);
+  }
+
+  const anvilGlyphGeo = ctx.track(new THREE.CircleGeometry(0.35, 4));
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const glyph = new THREE.Mesh(
+      anvilGlyphGeo,
+      i % 2 === 0 ? moltenGoldMat : moltenLavaMat,
+    );
+    glyph.rotation.x = -Math.PI / 2;
+    glyph.rotation.z = a;
+    glyph.position.set(Math.cos(a) * 7.88, 0.03, Math.sin(a) * 7.88);
+    plazaGroup.add(glyph);
+  }
+  ctx.root.add(plazaGroup);
+
+  // 2. Towering Jagged Obsidian Temple Archways with Molten Runic Inlays & Charred Banners
+  const archPlinthGeo = ctx.track(new THREE.BoxGeometry(2.04, 0.58, 2.04));
+  const archColGeo = ctx.track(new THREE.CylinderGeometry(0.74, 0.92, 4.3, 6));
+  const archRuneBandGeo = ctx.track(
+    new THREE.CylinderGeometry(0.86, 0.89, 0.24, 6),
+  );
+  const archCapGeo = ctx.track(new THREE.ConeGeometry(0.84, 1.45, 5));
+  const archSpanGeo = ctx.track(new THREE.BoxGeometry(3.95, 0.84, 1.38));
+  const archKeystoneGeo = ctx.track(new THREE.OctahedronGeometry(0.68, 0));
+  const archHornGeo = ctx.track(new THREE.ConeGeometry(0.32, 1.55, 5));
+
+  layout.archways.forEach((arch, idx) => {
+    const group = new THREE.Group();
+    group.position.set(arch.x, 0, arch.z);
+    group.rotation.y = arch.rotationY;
+
+    const halfSpan = arch.span * 0.5;
+    for (const side of [-1, 1]) {
+      const px = side * halfSpan;
+
+      const plinth = new THREE.Mesh(archPlinthGeo, charredStoneMat);
+      plinth.position.set(px, 0.29, 0);
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      group.add(plinth);
+
+      const col = new THREE.Mesh(archColGeo, obsidianMat);
+      col.position.set(px, 2.72, 0);
+      col.castShadow = true;
+      col.receiveShadow = true;
+      group.add(col);
+
+      const lowerRune = new THREE.Mesh(archRuneBandGeo, moltenLavaMat);
+      lowerRune.position.set(px, 1.65, 0);
+      group.add(lowerRune);
+
+      const upperRune = new THREE.Mesh(archRuneBandGeo, moltenGoldMat);
+      upperRune.position.set(px, 4.15, 0);
+      group.add(upperRune);
+
+      const cap = new THREE.Mesh(archCapGeo, basaltMat);
+      cap.position.set(px, 5.52, 0);
+      cap.castShadow = true;
+      group.add(cap);
+
+      const banner = createFlutteringBanner(
+        0.95,
+        2.35,
+        volcanicBannerMat,
+        idx * 1.45 + side * 0.72,
+        ctx,
+      );
+      banner.position.set(side * (halfSpan - 0.96), 3.45, 0.54);
+      group.add(banner);
+    }
+
+    // Jagged twin-obsidian temple arch span meeting at a glowing molten keystone
+    const leftSpan = new THREE.Mesh(archSpanGeo, obsidianMat);
+    leftSpan.position.set(-halfSpan * 0.48, 5.38, 0);
+    leftSpan.rotation.z = 0.24;
+    leftSpan.castShadow = true;
+    group.add(leftSpan);
+
+    const rightSpan = new THREE.Mesh(archSpanGeo, obsidianMat);
+    rightSpan.position.set(halfSpan * 0.48, 5.38, 0);
+    rightSpan.rotation.z = -0.24;
+    rightSpan.castShadow = true;
+    group.add(rightSpan);
+
+    const keystone = new THREE.Mesh(archKeystoneGeo, moltenLavaMat);
+    keystone.position.set(0, 6.22, 0);
+    group.add(keystone);
+
+    for (const side of [-1, 1]) {
+      const horn = new THREE.Mesh(archHornGeo, obsidianMat);
+      horn.position.set(side * 1.05, 6.55, 0);
+      horn.rotation.z = -side * 0.28;
+      group.add(horn);
+    }
+
+    ctx.root.add(group);
+  });
+
+  // 3. Fractured Volcanic Basalt Walls with Glowing Orange Lava Seams (strictly inside layout.walls OBBs)
+  const wallRubbleGeo = ctx.track(new THREE.DodecahedronGeometry(0.32, 0));
+  const wallCragGeo = ctx.track(new THREE.ConeGeometry(1.0, 1.0, 5));
+  for (const wall of layout.walls) {
+    const group = new THREE.Group();
+    group.position.set(wall.x, 0, wall.z);
+    group.rotation.y = wall.rotationY;
+
+    const w = (wall.halfWidth - 0.16) * 2;
+    const d = (wall.halfDepth - 0.24) * 2;
+
+    const lowerGeo = ctx.track(new THREE.BoxGeometry(w, 1.36, d));
+    const lower = new THREE.Mesh(lowerGeo, basaltMat);
+    lower.position.y = 0.68;
+    lower.castShadow = true;
+    lower.receiveShadow = true;
+    group.add(lower);
+
+    // Blazing glowing orange lava seam cracking horizontally strictly within OBB
+    const seamGeo = ctx.track(new THREE.BoxGeometry(w * 0.96, 0.24, d + 0.08));
+    const seam = new THREE.Mesh(seamGeo, moltenLavaMat);
+    seam.position.y = 1.24;
+    group.add(seam);
+
+    // Jagged fractured obsidian ridge crags rising cleanly within footprint
+    const cragCount = 4;
+    for (let k = 0; k < cragCount; k++) {
+      const px = ((k + 0.5) / cragCount - 0.5) * (w * 0.84);
+      const cragH = 1.15 + ((k * 5) % 3) * 0.52;
+      const crag = new THREE.Mesh(
+        wallCragGeo,
+        k % 2 === 0 ? obsidianMat : charredStoneMat,
+      );
+      crag.scale.set(d * 0.44, cragH, d * 0.44);
+      crag.position.set(px, 1.4 + cragH * 0.44, 0);
+      crag.rotation.z = (k % 2 === 0 ? 1 : -1) * 0.1;
+      crag.castShadow = true;
+      group.add(crag);
+    }
+
+    const r1 = new THREE.Mesh(wallRubbleGeo, obsidianMat);
+    r1.position.set(w * 0.28, 0.2, d * 0.32);
+    r1.scale.set(0.95, 0.62, 0.68);
+    group.add(r1);
+
+    const r2 = new THREE.Mesh(wallRubbleGeo, charredStoneMat);
+    r2.position.set(-w * 0.3, 0.18, -d * 0.32);
+    r2.scale.set(0.85, 0.56, 0.68);
+    group.add(r2);
+
+    ctx.root.add(group);
+  }
+
+  // 4. Molten Bronze-Iron Crucible Braziers Burning Fierce Crimson-Orange Volcanic Fire (layout.torches)
+  const standGeo = ctx.track(new THREE.CylinderGeometry(0.36, 0.54, 0.98, 6));
+  const bowlGeo = ctx.track(new THREE.CylinderGeometry(0.62, 0.36, 0.42, 8));
+  const bowlRimGeo = ctx.track(new THREE.TorusGeometry(0.56, 0.06, 6, 12));
+  const emberGeo = ctx.track(new THREE.CylinderGeometry(0.48, 0.48, 0.14, 8));
+  const outerFlameGeo = ctx.track(new THREE.ConeGeometry(0.36, 1.08, 6));
+  const innerFlameGeo = ctx.track(new THREE.ConeGeometry(0.18, 0.68, 5));
+  const groundPoolGeo = ctx.track(new THREE.CircleGeometry(4.0, 24));
+
+  const outerFlameMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      color: 0xff4e1f,
+      transparent: true,
+      opacity: 0.94,
+    }),
+  );
+  const innerFlameMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      color: 0xfff2a8,
+      transparent: true,
+      opacity: 0.98,
+    }),
+  );
+  const crucibleHaloMat = ctx.track(
+    new THREE.SpriteMaterial({
+      map: ctx.glowTex,
+      color: 0xff6e28,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+
+  layout.torches.forEach((pos, idx) => {
+    const group = new THREE.Group();
+    group.position.set(pos.x, 0, pos.z);
+
+    const stand = new THREE.Mesh(standGeo, forgeIronMat);
+    stand.position.y = 0.49;
+    stand.castShadow = true;
+    stand.receiveShadow = true;
+    group.add(stand);
+
+    const bowl = new THREE.Mesh(bowlGeo, forgeIronMat);
+    bowl.position.y = 1.14;
+    bowl.castShadow = true;
+    group.add(bowl);
+
+    const moltenCollar = new THREE.Mesh(bowlRimGeo, moltenGoldMat);
+    moltenCollar.rotation.x = Math.PI / 2;
+    moltenCollar.position.y = 1.34;
+    group.add(moltenCollar);
+
+    const ember = new THREE.Mesh(emberGeo, moltenLavaMat);
+    ember.position.y = 1.32;
+    group.add(ember);
+
+    const outerFlame = new THREE.Mesh(outerFlameGeo, outerFlameMat);
+    outerFlame.position.y = 1.84;
+    group.add(outerFlame);
+
+    const innerFlame = new THREE.Mesh(innerFlameGeo, innerFlameMat);
+    innerFlame.position.y = 1.68;
+    group.add(innerFlame);
+
+    const halo = new THREE.Sprite(crucibleHaloMat);
+    halo.position.y = 1.88;
+    halo.scale.set(2.9, 2.9, 1);
+    group.add(halo);
+
+    const groundPoolMat = ctx.track(
+      new THREE.MeshBasicMaterial({
+        map: ctx.glowTex,
+        color: 0xff5c22,
+        transparent: true,
+        opacity: 0.34,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const groundPool = new THREE.Mesh(groundPoolGeo, groundPoolMat);
+    groundPool.rotation.x = -Math.PI / 2;
+    groundPool.position.y = 0.026;
+    group.add(groundPool);
+
+    ctx.root.add(group);
+    ctx.torchVisuals.push({
+      outerFlame,
+      innerFlame,
+      halo,
+      groundPool,
+      groundPoolMat,
+      phase: idx * 1.48,
+    });
+  });
+
+  // 5. Glowing Bubbling Magma Forge Conduit Ringed by Charred Basalt Rocks & Rising Spark Puffs
+  const vent = layout.hazardZone;
+  const ventGroup = new THREE.Group();
+  ventGroup.position.set(vent.x, 0, vent.z);
+
+  const magmaDiscGeo = ctx.track(
+    new THREE.CircleGeometry(vent.radius - 0.2, 44),
+  );
+  const magmaDiscMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      map: magmaPoolTex,
+      color: 0xffb85c,
+      emissive: 0xff5414,
+      emissiveIntensity: 0.92,
+      roughness: 0.24,
+      metalness: 0.08,
+    }),
+  );
+  const magmaDiscMesh = new THREE.Mesh(magmaDiscGeo, magmaDiscMat);
+  magmaDiscMesh.rotation.x = -Math.PI / 2;
+  magmaDiscMesh.position.y = 0.036;
+  ventGroup.add(magmaDiscMesh);
+
+  const ventRimGlowGeo = ctx.track(
+    new THREE.RingGeometry(vent.radius - 0.58, vent.radius - 0.16, 44),
+  );
+  const ventRimGlowMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      color: 0xff9d42,
+      transparent: true,
+      opacity: 0.56,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  const ventRimGlow = new THREE.Mesh(ventRimGlowGeo, ventRimGlowMat);
+  ventRimGlow.rotation.x = -Math.PI / 2;
+  ventRimGlow.position.y = 0.044;
+  ventGroup.add(ventRimGlow);
+
+  // Charred jagged basalt stones ringing the Magma Forge Conduit
+  const ventRockGeo = ctx.track(new THREE.DodecahedronGeometry(0.5, 1));
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2 + (i % 2) * 0.08;
+    const rx = Math.cos(a) * (vent.radius - 0.04);
+    const rz = Math.sin(a) * (vent.radius - 0.04);
+    const rock = new THREE.Mesh(
+      ventRockGeo,
+      i % 2 === 0 ? obsidianMat : charredStoneMat,
+    );
+    rock.position.set(rx, 0.15, rz);
+    rock.scale.set(
+      0.95 + (i % 3) * 0.26,
+      0.54,
+      0.82 + ((i + 1) % 3) * 0.22,
+    );
+    rock.rotation.y = a;
+    rock.receiveShadow = true;
+    ventGroup.add(rock);
+  }
+
+  // 5 animated bubbling magma blisters swelling & bursting across the glowing forge surface
+  const blisterGeo = ctx.track(
+    new THREE.SphereGeometry(0.52, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+  );
+  const blisters: Array<{ mesh: THREE.Mesh; phase: number; maxScale: number }> =
+    [];
+  for (const [idx, bPos] of [
+    { x: -1.6, z: -1.1, s: 1.05 },
+    { x: 1.8, z: -0.7, s: 0.9 },
+    { x: -0.4, z: 2.0, s: 1.15 },
+    { x: 1.1, z: 1.5, s: 0.85 },
+    { x: -0.2, z: -0.3, s: 1.25 },
+  ].entries()) {
+    const blister = new THREE.Mesh(blisterGeo, moltenLavaMat);
+    blister.position.set(bPos.x, 0.04, bPos.z);
+    ventGroup.add(blister);
+    blisters.push({ mesh: blister, phase: idx * 0.21, maxScale: bPos.s });
+  }
+
+  // 16 continuously rising fiery spark puffs above the Magma Forge Conduit
+  const ventSparkPuffs: Array<{
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
+    baseX: number;
+    baseZ: number;
+    speed: number;
+    phase: number;
+  }> = [];
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + i * 0.45;
+    const r = (0.18 + (i % 4) * 0.2) * (vent.radius - 0.95);
+    const mat = ctx.track(
+      new THREE.SpriteMaterial({
+        map: ctx.glowTex,
+        color: i % 2 === 0 ? 0xff9238 : 0xffdf7a,
+        transparent: true,
+        opacity: 0.64,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const sprite = new THREE.Sprite(mat);
+    const bx = Math.cos(a) * r;
+    const bz = Math.sin(a) * r;
+    sprite.position.set(bx, 0.5, bz);
+    ventGroup.add(sprite);
+    ventSparkPuffs.push({
+      sprite,
+      mat,
+      baseX: bx,
+      baseZ: bz,
+      speed: 0.44 + (i % 3) * 0.14,
+      phase: i / 16,
+    });
+  }
+  ctx.root.add(ventGroup);
+
+  // 6. Jagged Glowing-Vein Obsidian Spires at layout.props (footprint <= 0.65u inside colliders)
+  const spireMainGeo = ctx.track(new THREE.ConeGeometry(0.6, 1.0, 5));
+  const spireVeinRingGeo = ctx.track(new THREE.TorusGeometry(0.46, 0.075, 6, 10));
+  const spireBaseGlowGeo = ctx.track(new THREE.RingGeometry(0.45, 0.72, 16));
+
+  for (const p of layout.props) {
+    const spire = new THREE.Group();
+    spire.position.set(p.x, 0, p.z);
+
+    const main = new THREE.Mesh(spireMainGeo, obsidianMat);
+    main.scale.set(1.0, p.height, 1.0);
+    main.position.y = p.height * 0.48;
+    main.rotation.z = p.lean * 0.52;
+    main.castShadow = true;
+    main.receiveShadow = true;
+    spire.add(main);
+
+    const veinCollar = new THREE.Mesh(spireVeinRingGeo, moltenLavaMat);
+    veinCollar.rotation.x = Math.PI / 2;
+    veinCollar.position.y = p.height * 0.28;
+    spire.add(veinCollar);
+
+    const upperVein = new THREE.Mesh(spireVeinRingGeo, moltenGoldMat);
+    upperVein.rotation.x = Math.PI / 2;
+    upperVein.scale.setScalar(0.64);
+    upperVein.position.y = p.height * 0.54;
+    spire.add(upperVein);
+
+    // 2 jagged flanking obsidian shards tucked tightly within radius 0.62
+    const shardA = new THREE.Mesh(spireMainGeo, basaltMat);
+    shardA.scale.set(0.52, p.height * 0.56, 0.52);
+    shardA.position.set(0.28, p.height * 0.25, 0.2);
+    shardA.rotation.set(0.16, 0.7, -0.22);
+    shardA.castShadow = true;
+    spire.add(shardA);
+
+    const shardB = new THREE.Mesh(spireMainGeo, moltenGoldMat);
+    shardB.scale.set(0.36, p.height * 0.36, 0.36);
+    shardB.position.set(-0.26, p.height * 0.16, -0.18);
+    shardB.rotation.set(-0.18, 1.5, 0.24);
+    spire.add(shardB);
+
+    const baseGlow = new THREE.Mesh(spireBaseGlowGeo, moltenLavaMat);
+    baseGlow.rotation.x = -Math.PI / 2;
+    baseGlow.position.y = 0.028;
+    spire.add(baseGlow);
+
+    ctx.root.add(spire);
+  }
+
+  // 7. 8 Carved Obsidian Rim Portals with Blazing Molten-Gold & Crimson Swirling Vortices
+  const vortexTex = getArcaneVortexTexture();
+  const runeTex = getRuneCircleTexture();
+
+  const gatePlinthGeo = ctx.track(new THREE.BoxGeometry(1.14, 0.52, 1.14));
+  const gatePillarGeo = ctx.track(new THREE.CylinderGeometry(0.4, 0.58, 3.6, 6));
+  const gateTipGeo = ctx.track(new THREE.ConeGeometry(0.44, 1.08, 5));
+  const gateArchGeo = ctx.track(
+    new THREE.TorusGeometry(1.65, 0.3, 6, 18, Math.PI),
+  );
+  const gateVortexGeo = ctx.track(new THREE.CircleGeometry(1.52, 28));
+  const gateRuneGeo = ctx.track(new THREE.PlaneGeometry(4.4, 4.4));
+  const gateCrystalGeo = ctx.track(new THREE.OctahedronGeometry(0.46, 0));
+  const miniBrazierGeo = ctx.track(
+    new THREE.CylinderGeometry(0.28, 0.18, 0.52, 6),
+  );
+  const miniFlameGeo = ctx.track(new THREE.ConeGeometry(0.18, 0.48, 5));
+  const miniFlameMat = ctx.track(
+    new THREE.MeshBasicMaterial({ color: 0xff6224 }),
+  );
+  const gateHaloMat = ctx.track(
+    new THREE.SpriteMaterial({
+      map: ctx.glowTex,
+      color: 0xff8232,
+      transparent: true,
+      opacity: 0.74,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+
+  layout.spawnGates.forEach((gate, idx) => {
+    const group = new THREE.Group();
+    const rimX = Math.cos(gate.angle) * (ARENA_RADIUS + 0.05);
+    const rimZ = Math.sin(gate.angle) * (ARENA_RADIUS + 0.05);
+    group.position.set(rimX, 0, rimZ);
+    group.lookAt(0, 0, 0);
+
+    for (const side of [-1, 1]) {
+      const plinth = new THREE.Mesh(gatePlinthGeo, charredStoneMat);
+      plinth.position.set(side * 1.65, 0.26, 0);
+      plinth.castShadow = true;
+      group.add(plinth);
+
+      const pillar = new THREE.Mesh(gatePillarGeo, obsidianMat);
+      pillar.position.set(side * 1.65, 2.28, 0);
+      pillar.castShadow = true;
+      group.add(pillar);
+
+      const tip = new THREE.Mesh(gateTipGeo, moltenGoldMat);
+      tip.position.set(side * 1.65, 4.54, 0);
+      group.add(tip);
+
+      const brazier = new THREE.Mesh(miniBrazierGeo, forgeIronMat);
+      brazier.position.set(side * 2.35, 0.26, 0.45);
+      const flame = new THREE.Mesh(miniFlameGeo, miniFlameMat);
+      flame.position.set(side * 2.35, 0.7, 0.45);
+      group.add(brazier, flame);
+    }
+
+    const arch = new THREE.Mesh(gateArchGeo, basaltMat);
+    arch.position.set(0, 2.74, 0);
+    arch.castShadow = true;
+    group.add(arch);
+
+    if (idx % 2 === 0) {
+      const banner = createFlutteringBanner(
+        0.66,
+        1.68,
+        volcanicBannerMat,
+        idx * 1.05,
+        ctx,
+      );
+      banner.position.set(2.16, 2.62, 0.34);
+      group.add(banner);
+    }
+
+    const vortexMat = ctx.track(
+      new THREE.MeshBasicMaterial({
+        map: vortexTex,
+        color: 0xff7a2e,
+        transparent: true,
+        opacity: 0.54,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    const vortex = new THREE.Mesh(gateVortexGeo, vortexMat);
+    vortex.position.set(0, 2.18, 0.12);
+    group.add(vortex);
+
+    const crystalMat = ctx.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xffd27a,
+        emissive: atmosphere.portalColor,
+        emissiveIntensity: 0.52,
+        roughness: 0.2,
+        metalness: 0.26,
+      }),
+    );
+    const crystal = new THREE.Mesh(gateCrystalGeo, crystalMat);
+    crystal.position.set(0, 4.86, 0);
+    group.add(crystal);
+
+    const halo = new THREE.Sprite(gateHaloMat);
+    halo.position.set(0, 4.86, 0);
+    halo.scale.set(1.48, 1.48, 1);
+    group.add(halo);
+
+    const runePadMat = ctx.track(
+      new THREE.MeshBasicMaterial({
+        map: runeTex,
+        color: 0xff6e28,
+        transparent: true,
+        opacity: 0.34,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    const runePad = new THREE.Mesh(gateRuneGeo, runePadMat);
+    runePad.rotation.x = -Math.PI / 2;
+    runePad.position.set(0, 0.034, 1.65);
+    group.add(runePad);
+
+    ctx.root.add(group);
+    ctx.gateVisuals.push({
+      x: rimX,
+      z: rimZ,
+      crystal,
+      material: crystalMat,
+      halo,
+      vortex,
+      vortexMat,
+      runePad,
+      runePadMat,
+      pulseTimer: 0,
+    });
+  });
+
+  // 8. Exterior Volcanic Caldera Vista: Magma Basin, Colossal Erupting Volcano, 4 Lava-Falls & Obsidian Monoliths
+  // 4 dramatic cliff lava-falls framing the WNW, NW, NE, and ENE skyline flanking the Colossal Volcano
+  const lavaFallIndices = new Set<number>([9, 10, 14, 15]);
+  const lavaCatchPools = Array.from(lavaFallIndices).map((idx) => {
+    const a = (idx / 16) * Math.PI * 2;
+    return { x: Math.cos(a) * 72.8, z: Math.sin(a) * 72.8 };
+  });
+
+  const terrainGeo = ctx.track(new THREE.PlaneGeometry(420, 420, 96, 96));
+  terrainGeo.rotateX(-Math.PI / 2);
+  const posAttr = terrainGeo.attributes.position;
+  for (let i = 0; i < posAttr.count; i++) {
+    const x = posAttr.getX(i);
+    const z = posAttr.getZ(i);
+    const dist = Math.hypot(x, z);
+    if (dist <= ARENA_RADIUS + 3.2) {
+      posAttr.setY(i, -2.65);
+    } else {
+      const blend = Math.min(1, (dist - (ARENA_RADIUS + 3.2)) / 24);
+      const ridge1 = Math.sin(x * 0.042 - z * 0.036) * 4.6;
+      const ridge2 = Math.cos(x * 0.032 + z * 0.048) * 3.8;
+      const calderaRim = Math.min(24, Math.max(0, (dist - 62) * 0.22));
+      const jaggedSpur =
+        dist > 78
+          ? Math.max(0, Math.sin(Math.atan2(z, x) * 8.0) * 6.5) *
+            Math.min(1, (dist - 78) / 36)
+          : 0;
+      let y = -2.4 + blend * (ridge1 + ridge2 + calderaRim + jaggedSpur + 2.2);
+
+      // Carve recessed magma catch basins beneath the 4 lava-falls so pools glow cleanly
+      for (const lp of lavaCatchPools) {
+        const dPool = Math.hypot(x - lp.x, z - lp.z);
+        if (dPool < 14) {
+          const carve = Math.cos((dPool / 14) * Math.PI * 0.5);
+          y = y * (1 - carve) + -2.2 * carve;
+        }
+      }
+      posAttr.setY(i, y);
+    }
+  }
+  terrainGeo.computeVertexNormals();
+
+  const volcanicTerrainMat = ctx.track(createVolcanicTerrainMaterial());
+  (volcanicTerrainMat.uniforms.uFogColor.value as THREE.Color).setHex(
+    atmosphere.fogColor,
+  );
+  volcanicTerrainMat.uniforms.uFogNear.value = atmosphere.fogNear;
+  volcanicTerrainMat.uniforms.uFogFar.value = atmosphere.fogFar;
+  ctx.root.add(new THREE.Mesh(terrainGeo, volcanicTerrainMat));
+
+  // Rugged Caldera Cliff Ring with 4 Animated Glowing Lava-Falls & Magma Catch Pools
+  const calderaCliffMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x2a1f26,
+      roughness: 0.92,
+      flatShading: true,
+    }),
+  );
+  const lavaFallMainMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      map: lavaFlowTex,
+      color: 0xffb85c,
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  const lavaFallCoreMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      map: lavaFlowTex,
+      color: 0xffdf7a,
+      transparent: true,
+      opacity: 0.56,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  const lavaFallGeo = ctx.track(new THREE.PlaneGeometry(5.2, 21.0, 2, 6));
+  const catchPoolGeo = ctx.track(new THREE.CircleGeometry(7.4, 28));
+  const catchPoolMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      map: magmaPoolTex,
+      color: 0xffb44c,
+      emissive: 0xff4c12,
+      emissiveIntensity: 0.95,
+      roughness: 0.22,
+    }),
+  );
+  const catchRingGeo = ctx.track(new THREE.RingGeometry(3.0, 5.8, 28));
+
+  const lavaSplashRings: Array<{
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    phase: number;
+  }> = [];
+  const lavaVaporPuffs: Array<{
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
+    baseX: number;
+    baseY: number;
+    baseZ: number;
+    phase: number;
+  }> = [];
+
+  for (let i = 0; i < 16; i++) {
+    const angle = (i / 16) * Math.PI * 2;
+    // Keep northern corridor open so the Colossal Erupting Volcano Cone dominates the horizon
+    if (Math.sin(angle) < -0.82) continue;
+
+    const isLavaCliff = lavaFallIndices.has(i);
+    const dist = isLavaCliff ? 84 : 88 + (i % 3) * 8;
+    const height = isLavaCliff ? 23 : 15 + (i % 4) * 4.5;
+    const width = isLavaCliff ? 28 : 24 + (i % 2) * 6;
+
+    const cliffGroup = new THREE.Group();
+    cliffGroup.position.set(
+      Math.cos(angle) * dist,
+      -1.2,
+      Math.sin(angle) * dist,
+    );
+    cliffGroup.lookAt(0, -1.2, 0);
+
+    const lowerGeo = ctx.track(new THREE.BoxGeometry(width, height * 0.65, 14));
+    const lowerTier = new THREE.Mesh(lowerGeo, calderaCliffMat);
+    lowerTier.position.y = height * 0.32;
+
+    const upperGeo = ctx.track(
+      new THREE.BoxGeometry(width * 0.78, height * 0.46, 10),
+    );
+    const upperTier = new THREE.Mesh(upperGeo, basaltMat);
+    upperTier.position.set((i % 2 === 0 ? 1 : -1) * 1.4, height * 0.78, -1.6);
+    cliffGroup.add(lowerTier, upperTier);
+
+    if (isLavaCliff) {
+      // Animated downward-pouring glowing lava-fall sheet + incandescent core veil
+      const fallMain = new THREE.Mesh(lavaFallGeo, lavaFallMainMat);
+      fallMain.position.set(0, height * 0.48, 7.6);
+      fallMain.rotation.x = -0.14;
+      cliffGroup.add(fallMain);
+
+      const fallCore = new THREE.Mesh(lavaFallGeo, lavaFallCoreMat);
+      fallCore.position.set(0, height * 0.48, 8.05);
+      fallCore.rotation.x = -0.14;
+      fallCore.scale.set(0.84, 1.0, 1.0);
+      cliffGroup.add(fallCore);
+
+      // Glowing magma catch pool & pulsing molten ripple ring at cliff base
+      const catchPool = new THREE.Mesh(catchPoolGeo, catchPoolMat);
+      catchPool.rotation.x = -Math.PI / 2;
+      catchPool.position.set(0, 0.38, 11.2);
+      cliffGroup.add(catchPool);
+
+      const splashMat = ctx.track(
+        new THREE.MeshBasicMaterial({
+          color: 0xffc858,
+          transparent: true,
+          opacity: 0.62,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      const splashRing = new THREE.Mesh(catchRingGeo, splashMat);
+      splashRing.rotation.x = -Math.PI / 2;
+      splashRing.position.set(0, 0.48, 11.2);
+      cliffGroup.add(splashRing);
+      lavaSplashRings.push({
+        mesh: splashRing,
+        mat: splashMat,
+        phase: i * 0.27,
+      });
+
+      // Rising fiery ember-heat clouds billowing from the magma plunge pool
+      for (let m = 0; m < 4; m++) {
+        const puffMat = ctx.track(
+          new THREE.SpriteMaterial({
+            map: ctx.glowTex,
+            color: m % 2 === 0 ? 0xff7828 : 0xffc862,
+            transparent: true,
+            opacity: 0.48,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        );
+        const puff = new THREE.Sprite(puffMat);
+        const bx = (m - 1.5) * 1.85;
+        const by = 1.6;
+        const bz = 10.6 + (m % 2) * 1.4;
+        puff.position.set(bx, by, bz);
+        cliffGroup.add(puff);
+        lavaVaporPuffs.push({
+          sprite: puff,
+          mat: puffMat,
+          baseX: bx,
+          baseY: by,
+          baseZ: bz,
+          phase: m / 4 + i * 0.17,
+        });
+      }
+    }
+
+    ctx.root.add(cliffGroup);
+  }
+
+  // Colossal Erupting Volcano Caldera Cone Looming on the Northern Skyline
+  const volcanoGroup = new THREE.Group();
+  volcanoGroup.position.set(0, -1.5, -138);
+
+  const volcanoBodyGeo = ctx.track(new THREE.CylinderGeometry(20, 68, 56, 10));
+  const volcanoBody = new THREE.Mesh(volcanoBodyGeo, calderaCliffMat);
+  volcanoBody.position.y = 28;
+  volcanoGroup.add(volcanoBody);
+
+  const craterWallGeo = ctx.track(
+    new THREE.CylinderGeometry(23.5, 20.5, 10.5, 10, 1, true),
+  );
+  const craterWallMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x22171d,
+      roughness: 0.9,
+      side: THREE.DoubleSide,
+      flatShading: true,
+    }),
+  );
+  const craterWall = new THREE.Mesh(craterWallGeo, craterWallMat);
+  craterWall.position.y = 58.5;
+  volcanoGroup.add(craterWall);
+
+  // Jagged caldera rim teeth crowning the erupting summit
+  const craterToothGeo = ctx.track(new THREE.ConeGeometry(5.2, 13.5, 5));
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    const tooth = new THREE.Mesh(craterToothGeo, obsidianMat);
+    tooth.position.set(Math.cos(a) * 21.8, 62.0 + (i % 3) * 2.4, Math.sin(a) * 21.8);
+    tooth.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.14;
+    volcanoGroup.add(tooth);
+  }
+
+  // Blazing incandescent magma crater lake + pulsing eruption glow halo
+  const craterLavaGeo = ctx.track(new THREE.CircleGeometry(20.5, 24));
+  const craterLavaMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      map: magmaPoolTex,
+      color: 0xffd268,
+    }),
+  );
+  const craterLava = new THREE.Mesh(craterLavaGeo, craterLavaMat);
+  craterLava.rotation.x = -Math.PI / 2;
+  craterLava.position.y = 56.5;
+  volcanoGroup.add(craterLava);
+
+  const volcanoHaloMat = ctx.track(
+    new THREE.SpriteMaterial({
+      map: ctx.glowTex,
+      color: 0xff6e24,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const volcanoHalo = new THREE.Sprite(volcanoHaloMat);
+  volcanoHalo.position.set(0, 62, 6);
+  volcanoHalo.scale.set(76, 56, 1);
+  volcanoGroup.add(volcanoHalo);
+
+  // 3 glowing molten lava rivers streaking down the front flanks of the Volcano cone
+  const slopeRiverGeo = ctx.track(new THREE.PlaneGeometry(4.6, 62, 2, 6));
+  for (const ang of [-0.34, 0.0, 0.36]) {
+    const river = new THREE.Mesh(slopeRiverGeo, lavaFallMainMat);
+    const midR = 44.2;
+    river.position.set(Math.sin(ang) * midR, 29, Math.cos(ang) * midR);
+    river.rotation.order = 'YXZ';
+    river.rotation.y = ang;
+    river.rotation.x = -0.71;
+    volcanoGroup.add(river);
+  }
+
+  // 18 continuously rising volcanic ash plume & ember-lit smoke clouds billowing from the crater
+  const ashPlumes: Array<{
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
+    baseX: number;
+    baseZ: number;
+    speed: number;
+    phase: number;
+    isEmberLit: boolean;
+  }> = [];
+  for (let i = 0; i < 18; i++) {
+    const isEmberLit = i % 3 === 0;
+    const mat = ctx.track(
+      new THREE.SpriteMaterial({
+        map: ctx.glowTex,
+        color: isEmberLit ? 0xff7832 : 0x3b2628,
+        transparent: true,
+        opacity: isEmberLit ? 0.56 : 0.44,
+        blending: isEmberLit ? THREE.AdditiveBlending : THREE.NormalBlending,
+        depthWrite: false,
+      }),
+    );
+    const sprite = new THREE.Sprite(mat);
+    const bx = ((i % 5) - 2) * 4.5;
+    const bz = ((i % 3) - 1) * 3.8;
+    sprite.position.set(bx, 58, bz);
+    volcanoGroup.add(sprite);
+    ashPlumes.push({
+      sprite,
+      mat,
+      baseX: bx,
+      baseZ: bz,
+      speed: 0.14 + (i % 4) * 0.035,
+      phase: i / 18,
+      isEmberLit,
+    });
+  }
+  ctx.root.add(volcanoGroup);
+
+  // Exterior Obsidian Monolith Ring & Charred Volcanic Foothill Boulders
+  const monolithGeo = ctx.track(new THREE.ConeGeometry(1.9, 13.5, 5));
+  const monolithGlowGeo = ctx.track(new THREE.RingGeometry(1.6, 2.8, 16));
+  const outerBoulderGeo = ctx.track(new THREE.DodecahedronGeometry(1.75, 0));
+
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2 + 0.12;
+    const dist = ARENA_RADIUS + 7.2 + (i % 4) * 4.2;
+    const bx = Math.cos(a) * dist;
+    const bz = Math.sin(a) * dist;
+
+    const boulder = new THREE.Mesh(
+      outerBoulderGeo,
+      i % 2 === 0 ? obsidianMat : charredStoneMat,
+    );
+    boulder.position.set(bx, -0.5 + (i % 3) * 0.4, bz);
+    boulder.scale.set(1.2, 0.8 + (i % 2) * 0.45, 1.1);
+    boulder.rotation.set(i * 0.35, a, i * 0.25);
+    ctx.root.add(boulder);
+
+    if (i % 2 === 0) {
+      const mGroup = new THREE.Group();
+      const md = dist + 3.6;
+      mGroup.position.set(Math.cos(a + 0.06) * md, -1.2, Math.sin(a + 0.06) * md);
+      mGroup.rotation.y = a;
+
+      const spire = new THREE.Mesh(monolithGeo, obsidianMat);
+      const hScale = 0.85 + (i % 3) * 0.32;
+      spire.scale.set(1.0, hScale, 1.0);
+      spire.position.y = 6.2 * hScale;
+      spire.rotation.z = (i % 4 === 0 ? 1 : -1) * 0.1;
+      mGroup.add(spire);
+
+      const baseRing = new THREE.Mesh(monolithGlowGeo, moltenLavaMat);
+      baseRing.rotation.x = -Math.PI / 2;
+      baseRing.position.y = 0.45;
+      mGroup.add(baseRing);
+
+      ctx.root.add(mGroup);
+    }
+  }
+
+  // Circling Fiery Ash-Hawks / Phoenix Silhouettes soaring above the caldera
+  addCirclingBirds(6, 0x241016, 0xff6e2b, 1.54, 17.0, ctx);
+
+  // 260 Rising Glowing Volcanic Ash & Ember Particles (150 bright embers + 110 glowing ash cinders)
+  const emberCount = 150;
+  const emberPos = new Float32Array(emberCount * 3);
+  for (let i = 0; i < emberCount; i++) {
+    const r = Math.sqrt(Math.random()) * (ARENA_RADIUS + 14);
+    const a = Math.random() * Math.PI * 2;
+    emberPos[i * 3] = Math.cos(a) * r;
+    emberPos[i * 3 + 1] = 0.35 + Math.random() * 13.5;
+    emberPos[i * 3 + 2] = Math.sin(a) * r;
+  }
+  const emberPointsGeo = ctx.track(new THREE.BufferGeometry());
+  emberPointsGeo.setAttribute('position', new THREE.BufferAttribute(emberPos, 3));
+  const emberPointsMat = ctx.track(
+    new THREE.PointsMaterial({
+      color: 0xff8b38,
+      size: 0.34,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const emberPoints = new THREE.Points(emberPointsGeo, emberPointsMat);
+  ctx.root.add(emberPoints);
+
+  const ashCount = 110;
+  const ashPos = new Float32Array(ashCount * 3);
+  for (let i = 0; i < ashCount; i++) {
+    const r = Math.sqrt(Math.random()) * (ARENA_RADIUS + 16);
+    const a = Math.random() * Math.PI * 2;
+    ashPos[i * 3] = Math.cos(a) * r;
+    ashPos[i * 3 + 1] = 0.4 + Math.random() * 14.5;
+    ashPos[i * 3 + 2] = Math.sin(a) * r;
+  }
+  const ashPointsGeo = ctx.track(new THREE.BufferGeometry());
+  ashPointsGeo.setAttribute('position', new THREE.BufferAttribute(ashPos, 3));
+  const ashPointsMat = ctx.track(
+    new THREE.PointsMaterial({
+      color: 0xffc67a,
+      size: 0.24,
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const ashPoints = new THREE.Points(ashPointsGeo, ashPointsMat);
+  ctx.root.add(ashPoints);
+
+  // Per-frame Volcanic Eruption updater
+  ctx.customUpdaters.push((dt, animTime) => {
+    volcanicTerrainMat.uniforms.uTime.value = animTime;
+    lavaFlowTex.offset.y += dt * 0.72;
+
+    magmaDiscMesh.rotation.z += dt * 0.08;
+    magmaDiscMat.emissiveIntensity = 0.85 + Math.sin(animTime * 2.6) * 0.16;
+    ventRimGlow.scale.setScalar(1 + Math.sin(animTime * 2.3) * 0.025);
+
+    for (const b of blisters) {
+      const cycle = (animTime * 0.55 + b.phase) % 1;
+      const swell = Math.sin(cycle * Math.PI);
+      const sc = 0.22 + swell * b.maxScale;
+      b.mesh.scale.set(sc, sc * 0.72, sc);
+    }
+
+    for (const puff of ventSparkPuffs) {
+      const cycle = (animTime * puff.speed + puff.phase) % 1;
+      puff.sprite.position.set(
+        puff.baseX + Math.sin(animTime * 1.9 + puff.phase * 14) * 0.55,
+        0.28 + cycle * 4.8,
+        puff.baseZ + Math.cos(animTime * 1.5 + puff.phase * 11) * 0.45,
+      );
+      const scale = 0.75 + (1 - cycle * 0.5) * 1.35;
+      puff.sprite.scale.set(scale, scale, 1);
+      puff.mat.opacity = Math.sin(cycle * Math.PI) * 0.68;
+    }
+
+    for (const sr of lavaSplashRings) {
+      const cycle = (animTime * 0.55 + sr.phase) % 1;
+      sr.mesh.scale.setScalar(0.65 + cycle * 0.92);
+      sr.mat.opacity = Math.sin(cycle * Math.PI) * 0.62;
+    }
+
+    for (const puff of lavaVaporPuffs) {
+      const cycle = (animTime * 0.42 + puff.phase) % 1;
+      puff.sprite.position.set(
+        puff.baseX + Math.sin(animTime * 1.4 + puff.phase * 10) * 0.75,
+        puff.baseY + cycle * 5.2,
+        puff.baseZ + Math.cos(animTime * 1.2 + puff.phase * 8) * 0.55,
+      );
+      const scale = 2.6 + cycle * 4.4;
+      puff.sprite.scale.set(scale, scale, 1);
+      puff.mat.opacity = Math.sin(cycle * Math.PI) * 0.5;
+    }
+
+    const craterPulse = 1 + Math.sin(animTime * 2.1) * 0.08;
+    volcanoHalo.scale.set(76 * craterPulse, 56 * craterPulse, 1);
+    craterLava.rotation.z -= dt * 0.06;
+
+    for (const ap of ashPlumes) {
+      const cycle = (animTime * ap.speed + ap.phase) % 1;
+      ap.sprite.position.set(
+        ap.baseX + cycle * 14.0 + Math.sin(animTime * 0.7 + ap.phase * 12) * 3.5,
+        58.0 + cycle * 44.0,
+        ap.baseZ + Math.cos(animTime * 0.6 + ap.phase * 9) * 2.8,
+      );
+      const scale = 18.0 + cycle * 34.0;
+      ap.sprite.scale.set(scale, scale * 0.78, 1);
+      const fade = Math.sin(cycle * Math.PI);
+      ap.mat.opacity = fade * (ap.isEmberLit ? 0.52 : 0.42);
+    }
+
+    const ePos = emberPoints.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < ePos.count; i++) {
+      let y = ePos.getY(i) + dt * (1.25 + (i % 5) * 0.32);
+      let x = ePos.getX(i) + dt * (0.95 + Math.sin(animTime * 1.4 + i) * 0.45);
+      if (y > 14.2) y = 0.3;
+      if (x > ARENA_RADIUS + 14) x = -(ARENA_RADIUS + 14);
+      ePos.setXY(i, x, y);
+    }
+    ePos.needsUpdate = true;
+
+    const aPos = ashPoints.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < aPos.count; i++) {
+      let y = aPos.getY(i) + dt * (0.65 + (i % 4) * 0.18);
+      let x = aPos.getX(i) + dt * (1.35 + Math.cos(animTime * 0.9 + i) * 0.35);
+      if (y > 15.0) y = 0.35;
+      if (x > ARENA_RADIUS + 16) x = -(ARENA_RADIUS + 16);
+      aPos.setXY(i, x, y);
+    }
+    aPos.needsUpdate = true;
+  });
+}
+
 

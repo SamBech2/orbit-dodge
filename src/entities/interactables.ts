@@ -13,7 +13,13 @@ import {
 } from '../game/constants';
 import { getGlowSpriteTexture } from '../game/textures';
 
-export type BlastKind = 'fire' | 'frost' | 'naval' | 'venom' | 'lightning';
+export type BlastKind =
+  | 'fire'
+  | 'frost'
+  | 'naval'
+  | 'venom'
+  | 'lightning'
+  | 'magma';
 
 export interface UrnBlastEvent {
   x: number;
@@ -87,6 +93,16 @@ interface WindChimeGate {
   phase: number;
 }
 
+interface PhoenixCinder {
+  group: THREE.Group;
+  crystal: THREE.Mesh;
+  wingRing: THREE.Mesh;
+  halo: THREE.Sprite;
+  x: number;
+  z: number;
+  phase: number;
+}
+
 interface SalvageBarrel {
   group: THREE.Group;
   visual: THREE.Group;
@@ -152,13 +168,17 @@ const SALVAGE_RESPAWN_INTERVAL = 19;
 const ORCHID_RESPAWN_INTERVAL = 20;
 const WIND_CHIME_TRIO_COUNT = 3;
 const WIND_CHIME_RESPAWN_SECONDS = 14;
+const PHOENIX_CINDER_MAX_ACTIVE = 4;
+const PHOENIX_FORGE_SPAWN_INTERVAL = 22;
+const PHOENIX_HOMING_RANGE = 8.5;
+const PHOENIX_HOMING_SPEED = 11.5;
 
 /**
  * Manages biome-adaptive interactive arena props, healing mechanics, and relic drops:
  *  - Explosive Props: Sunstone Urns (Desert), Cryo Crystals (Tundra), Volatile Spore Bulbs (Rainforest),
- *    Storm Totems (Alpine), Floating Powder Kegs (Waterworld)
+ *    Storm Totems (Alpine), Unstable Magma Geysers (Volcanic), Floating Powder Kegs (Waterworld)
  *  - Biome Healing: Oasis Lotus (Desert), Thermal Hot-Spring (Tundra), Life-Bloom Nectar Orchids (Rainforest),
- *    Resonant Wind Shrines / Wind Chimes (Alpine), Salvage Repair Barrels (Waterworld)
+ *    Resonant Wind Shrines / Wind Chimes (Alpine), Phoenix Cinders (Volcanic), Salvage Repair Barrels (Waterworld)
  *  - Boss Relic Chests (tinted subtly with the active biome's accent palette)
  */
 export class InteractableManager {
@@ -169,6 +189,7 @@ export class InteractableManager {
   private readonly relics: RelicChest[] = [];
   private readonly salvageBarrels: SalvageBarrel[] = [];
   private readonly windChimes: WindChimeGate[] = [];
+  private readonly phoenixCinders: PhoenixCinder[] = [];
   private readonly effects: BlastEffect[] = [];
   private lotus: OasisLotus | null = null;
   private orchid: NectarOrchid | null = null;
@@ -178,6 +199,7 @@ export class InteractableManager {
   private lotusSpawnTimer = 20;
   private orchidSpawnTimer = ORCHID_RESPAWN_INTERVAL;
   private salvageSpawnTimer = 15;
+  private cinderSpawnTimer = PHOENIX_FORGE_SPAWN_INTERVAL;
   private springCharge = 0;
   private springCooldown = 0;
   private chimesCollected = 0;
@@ -195,6 +217,8 @@ export class InteractableManager {
   private readonly venomGoldMat: THREE.MeshBasicMaterial;
   private readonly lightningSparkMat: THREE.MeshBasicMaterial;
   private readonly lightningGoldMat: THREE.MeshBasicMaterial;
+  private readonly magmaEmberMat: THREE.MeshBasicMaterial;
+  private readonly magmaGoldMat: THREE.MeshBasicMaterial;
   private readonly healSparkMat: THREE.MeshBasicMaterial;
   private readonly steamBurstMat: THREE.MeshBasicMaterial;
 
@@ -286,6 +310,24 @@ export class InteractableManager {
   private chimeGroundRingMat: THREE.MeshBasicMaterial | null = null;
   private chimeGlowMat: THREE.SpriteMaterial | null = null;
 
+  // Volcanic resources (Unstable Magma Geysers & Phoenix Cinders)
+  private geyserConeGeo: THREE.CylinderGeometry | null = null;
+  private geyserRimGeo: THREE.TorusGeometry | null = null;
+  private geyserFissureGeo: THREE.BoxGeometry | null = null;
+  private geyserCoreGeo: THREE.OctahedronGeometry | null = null;
+  private geyserBasaltMat: THREE.MeshStandardMaterial | null = null;
+  private geyserLavaMat: THREE.MeshStandardMaterial | null = null;
+  private geyserCoreMat: THREE.MeshStandardMaterial | null = null;
+
+  private cinderCrystalGeo: THREE.OctahedronGeometry | null = null;
+  private cinderRingGeo: THREE.TorusGeometry | null = null;
+  private cinderWingGeo: THREE.ConeGeometry | null = null;
+  private cinderBeamGeo: THREE.CylinderGeometry | null = null;
+  private cinderCrimsonMat: THREE.MeshStandardMaterial | null = null;
+  private cinderGoldMat: THREE.MeshStandardMaterial | null = null;
+  private cinderBeamMat: THREE.MeshBasicMaterial | null = null;
+  private cinderGlowMat: THREE.SpriteMaterial | null = null;
+
   // Waterworld resources
   private kegBodyGeo: THREE.LatheGeometry | null = null;
   private kegHoopGeo: THREE.TorusGeometry | null = null;
@@ -325,6 +367,8 @@ export class InteractableManager {
     this.venomGoldMat = new THREE.MeshBasicMaterial({ color: 0xffe26a });
     this.lightningSparkMat = new THREE.MeshBasicMaterial({ color: 0x7ae2ff });
     this.lightningGoldMat = new THREE.MeshBasicMaterial({ color: 0xfff094 });
+    this.magmaEmberMat = new THREE.MeshBasicMaterial({ color: 0xff621e });
+    this.magmaGoldMat = new THREE.MeshBasicMaterial({ color: 0xffd562 });
     this.healSparkMat = new THREE.MeshBasicMaterial({ color: 0x72f5c8 });
     this.steamBurstMat = new THREE.MeshBasicMaterial({
       color: 0xe6fbff,
@@ -417,6 +461,7 @@ export class InteractableManager {
     this.lotusSpawnTimer = 20;
     this.orchidSpawnTimer = ORCHID_RESPAWN_INTERVAL;
     this.salvageSpawnTimer = 15;
+    this.cinderSpawnTimer = PHOENIX_FORGE_SPAWN_INTERVAL;
     this.springCharge = 0;
     this.springCooldown = 0;
     this.chimesCollected = 0;
@@ -437,6 +482,84 @@ export class InteractableManager {
     if (this.biome.healingStyle === 'windShrine') {
       this.spawnWindChimeTrio(0, 0);
     }
+  }
+
+  /**
+   * Spawns a radiant crimson-gold Phoenix Cinder healing crystal (Volcanic biome).
+   * Callable from `engine.ts` every 8 kills as well as periodic Forge Vent spawns.
+   * Caps active cinders at 4 (evicting the oldest if full).
+   */
+  public spawnPhoenixCinder(x: number, z: number): void {
+    if (
+      this.biome.healingStyle !== 'phoenixCinder' ||
+      !this.cinderCrystalGeo ||
+      !this.cinderRingGeo ||
+      !this.cinderWingGeo ||
+      !this.cinderBeamGeo ||
+      !this.cinderCrimsonMat ||
+      !this.cinderGoldMat ||
+      !this.cinderBeamMat ||
+      !this.cinderGlowMat
+    ) {
+      return;
+    }
+
+    while (this.phoenixCinders.length >= PHOENIX_CINDER_MAX_ACTIVE) {
+      const oldest = this.phoenixCinders.shift();
+      if (oldest) {
+        this.scene.remove(oldest.group);
+      }
+    }
+
+    // Clamp spawn cleanly inside arena perimeter so rim kills remain collectible
+    let cx = x;
+    let cz = z;
+    const dist = Math.hypot(cx, cz);
+    const maxR = ARENA_RADIUS - 3.0;
+    if (dist > maxR && dist > 0.001) {
+      cx = (cx / dist) * maxR;
+      cz = (cz / dist) * maxR;
+    }
+
+    const group = new THREE.Group();
+
+    const crystal = new THREE.Mesh(this.cinderCrystalGeo, this.cinderCrimsonMat);
+    crystal.scale.set(0.85, 1.45, 0.85);
+    crystal.position.y = 0.72;
+    crystal.castShadow = true;
+
+    const wingRing = new THREE.Mesh(this.cinderRingGeo, this.cinderGoldMat);
+    wingRing.position.y = 0.72;
+    wingRing.rotation.x = Math.PI * 0.34;
+
+    const wingL = new THREE.Mesh(this.cinderWingGeo, this.cinderGoldMat);
+    wingL.position.set(-0.34, 0.78, 0);
+    wingL.rotation.z = 0.65;
+
+    const wingR = new THREE.Mesh(this.cinderWingGeo, this.cinderGoldMat);
+    wingR.position.set(0.34, 0.78, 0);
+    wingR.rotation.z = -0.65;
+
+    const beam = new THREE.Mesh(this.cinderBeamGeo, this.cinderBeamMat);
+    beam.position.y = 2.4;
+
+    const halo = new THREE.Sprite(this.cinderGlowMat);
+    halo.position.y = 0.76;
+    halo.scale.set(2.2, 2.2, 1);
+
+    group.add(crystal, wingRing, wingL, wingR, beam, halo);
+    group.position.set(cx, 0, cz);
+    this.scene.add(group);
+
+    this.phoenixCinders.push({
+      group,
+      crystal,
+      wingRing,
+      halo,
+      x: cx,
+      z: cz,
+      phase: Math.random() * Math.PI * 2,
+    });
   }
 
   public spawnRelicChest(x: number, z: number): void {
@@ -506,7 +629,7 @@ export class InteractableManager {
 
   /**
    * Detonates any explosive props caught inside a shockwave radius
-   * (enables chain reactions across urns, cryo crystals, spore bulbs, storm totems & powder kegs).
+   * (enables chain reactions across urns, cryo crystals, spore bulbs, storm totems, magma geysers & powder kegs).
    */
   public detonateUrnsInRadius(
     cx: number,
@@ -572,6 +695,13 @@ export class InteractableManager {
         p.coreMesh.position.y = 1.72 + Math.sin(p.phase * 4.6) * 0.08;
         const crackle = 0.94 + Math.sin(p.phase * 15) * 0.12;
         p.coreMesh.scale.setScalar(crackle);
+      } else if (p.kind === 'magma') {
+        // Pressurized volcanic magma geyser cone pulsing with molten core
+        const press = 1 + Math.sin(p.phase * 6.0) * 0.055;
+        p.visual.scale.set(press, 1 / Math.sqrt(press), press);
+        p.coreMesh.position.y = 1.24 + Math.sin(p.phase * 5.2) * 0.11;
+        p.coreMesh.rotation.y += dt * 3.4;
+        p.coreMesh.rotation.x += dt * 2.1;
       } else {
         p.coreMesh.rotation.y += dt * 2.0;
       }
@@ -627,6 +757,17 @@ export class InteractableManager {
       healLabel = windRes.label;
       healingZoneCharge = windRes.charge;
       chimeEvent = windRes.chimeEvent;
+    } else if (this.biome.healingStyle === 'phoenixCinder') {
+      const cinderRes = this.updatePhoenixCinders(
+        playerX,
+        playerZ,
+        playerRadius,
+        dt,
+      );
+      healedEvent = cinderRes.healed;
+      healSpeedSurge = cinderRes.healed;
+      healPos = cinderRes.pos;
+      healLabel = cinderRes.label;
     } else {
       const lotusRes = this.updateOasisLotus(
         playerX,
@@ -664,7 +805,7 @@ export class InteractableManager {
       }
     }
 
-    // 4. Update blast rings, shatter shards, spores, sparks, water plumes & steam bursts
+    // 4. Update blast rings, shatter shards, spores, sparks, magma embers, water plumes & steam bursts
     for (let i = this.effects.length - 1; i >= 0; i--) {
       const fx = this.effects[i];
       fx.life -= dt;
@@ -715,6 +856,8 @@ export class InteractableManager {
         return { kind: 'venom', label: 'SPORE BURST!' };
       case 'alpine':
         return { kind: 'lightning', label: 'STORM SURGE!' };
+      case 'volcanic':
+        return { kind: 'magma', label: 'MAGMA ERUPTION!' };
       default:
         return { kind: 'fire', label: 'URN BLAST!' };
     }
@@ -804,6 +947,23 @@ export class InteractableManager {
     this.chimeGroundRingMat = null;
     this.chimeGlowMat = null;
 
+    this.geyserConeGeo = null;
+    this.geyserRimGeo = null;
+    this.geyserFissureGeo = null;
+    this.geyserCoreGeo = null;
+    this.geyserBasaltMat = null;
+    this.geyserLavaMat = null;
+    this.geyserCoreMat = null;
+
+    this.cinderCrystalGeo = null;
+    this.cinderRingGeo = null;
+    this.cinderWingGeo = null;
+    this.cinderBeamGeo = null;
+    this.cinderCrimsonMat = null;
+    this.cinderGoldMat = null;
+    this.cinderBeamMat = null;
+    this.cinderGlowMat = null;
+
     this.kegBodyGeo = null;
     this.kegHoopGeo = null;
     this.kegStripeGeo = null;
@@ -848,6 +1008,11 @@ export class InteractableManager {
       this.scene.remove(c.group);
     }
     this.windChimes.length = 0;
+
+    for (const pc of this.phoenixCinders) {
+      this.scene.remove(pc.group);
+    }
+    this.phoenixCinders.length = 0;
 
     for (const b of this.salvageBarrels) {
       this.scene.remove(b.group);
@@ -1166,6 +1331,66 @@ export class InteractableManager {
           depthWrite: false,
         }),
       );
+    } else if (blastKind === 'magma') {
+      // Unstable Magma Geyser: cracked dark-basalt vent cone pulsing molten lava
+      this.geyserConeGeo = this.trackDisposable(
+        new THREE.CylinderGeometry(0.28, 0.62, 0.92, 7),
+      );
+      this.geyserRimGeo = this.trackDisposable(
+        new THREE.TorusGeometry(0.29, 0.065, 6, 12),
+      );
+      this.geyserFissureGeo = this.trackDisposable(
+        new THREE.BoxGeometry(0.08, 0.66, 0.14),
+      );
+      this.geyserCoreGeo = this.trackDisposable(
+        new THREE.OctahedronGeometry(0.24, 0),
+      );
+
+      this.geyserBasaltMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0x2c2224,
+          emissive: 0x3a1208,
+          emissiveIntensity: 0.3,
+          roughness: 0.85,
+          metalness: 0.14,
+        }),
+      );
+      this.geyserLavaMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0xff8a2b,
+          emissive: 0xff3b0a,
+          emissiveIntensity: 1.45,
+          roughness: 0.2,
+        }),
+      );
+      this.geyserCoreMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0xffe078,
+          emissive: 0xff6614,
+          emissiveIntensity: 1.65,
+          roughness: 0.15,
+        }),
+      );
+      this.propGlowMat = this.trackDisposable(
+        new THREE.SpriteMaterial({
+          map: getGlowSpriteTexture(),
+          color: 0xff6a24,
+          transparent: true,
+          opacity: 0.8,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      this.propRingMat = this.trackDisposable(
+        new THREE.MeshBasicMaterial({
+          color: 0xff6e29,
+          transparent: true,
+          opacity: 0.5,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
     } else {
       // Sculpted terracotta Sunstone amphora urn profile
       const urnPts = [
@@ -1440,6 +1665,59 @@ export class InteractableManager {
           color: 0xffe48a,
           transparent: true,
           opacity: 0.82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+    } else if (this.biome.healingStyle === 'phoenixCinder') {
+      // Phoenix Cinders (Volcanic): radiant crimson-gold homing healing ember crystals
+      this.cinderCrystalGeo = this.trackDisposable(
+        new THREE.OctahedronGeometry(0.3, 0),
+      );
+      this.cinderRingGeo = this.trackDisposable(
+        new THREE.TorusGeometry(0.46, 0.042, 6, 16),
+      );
+      this.cinderWingGeo = this.trackDisposable(
+        new THREE.ConeGeometry(0.14, 0.44, 4),
+      );
+      this.cinderBeamGeo = this.trackDisposable(
+        new THREE.CylinderGeometry(0.22, 0.56, 4.8, 14, 1, true),
+      );
+
+      this.cinderCrimsonMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0xff5a36,
+          emissive: 0xe62e14,
+          emissiveIntensity: 1.25,
+          roughness: 0.16,
+          metalness: 0.25,
+        }),
+      );
+      this.cinderGoldMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0xffe585,
+          emissive: 0xffa624,
+          emissiveIntensity: 1.35,
+          roughness: 0.16,
+          metalness: 0.72,
+        }),
+      );
+      this.cinderBeamMat = this.trackDisposable(
+        new THREE.MeshBasicMaterial({
+          color: 0xff9d47,
+          transparent: true,
+          opacity: 0.2,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      this.cinderGlowMat = this.trackDisposable(
+        new THREE.SpriteMaterial({
+          map: getGlowSpriteTexture(),
+          color: 0xff8a3d,
+          transparent: true,
+          opacity: 0.88,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         }),
@@ -1913,6 +2191,91 @@ export class InteractableManager {
     };
   }
 
+  private updatePhoenixCinders(
+    playerX: number,
+    playerZ: number,
+    playerRadius: number,
+    dt: number,
+  ): {
+    healed: boolean;
+    pos: { x: number; z: number } | null;
+    label: string;
+  } {
+    // Periodic Forge Vent Cinder spawn inside layout.hazardZone every 22s (up to 4 active)
+    if (this.phoenixCinders.length < PHOENIX_CINDER_MAX_ACTIVE) {
+      this.cinderSpawnTimer -= dt;
+      if (this.cinderSpawnTimer <= 0) {
+        const hz = this.biome.layout.hazardZone;
+        let sx = hz.x;
+        let sz = hz.z;
+        for (let attempt = 0; attempt < 12; attempt++) {
+          const a = Math.random() * Math.PI * 2;
+          const r = Math.random() * (hz.radius * 0.45);
+          const candX = hz.x + Math.cos(a) * r;
+          const candZ = hz.z + Math.sin(a) * r;
+          if (!intersectsArenaStatics(candX, candZ, 1.0)) {
+            sx = candX;
+            sz = candZ;
+            break;
+          }
+        }
+        this.spawnPhoenixCinder(sx, sz);
+        this.cinderSpawnTimer = PHOENIX_FORGE_SPAWN_INTERVAL;
+      }
+    }
+
+    const homingRangeSq = PHOENIX_HOMING_RANGE * PHOENIX_HOMING_RANGE;
+    const collectDist = playerRadius + 1.05;
+    const collectDistSq = collectDist * collectDist;
+
+    for (let i = this.phoenixCinders.length - 1; i >= 0; i--) {
+      const c = this.phoenixCinders[i];
+      c.phase += dt;
+      c.group.position.y = Math.sin(c.phase * 3.8) * 0.14;
+      c.crystal.rotation.y += dt * 3.0;
+      c.wingRing.rotation.z += dt * 2.4;
+      c.wingRing.rotation.y += dt * 1.4;
+      const haloScale = 2.15 + Math.sin(c.phase * 4.5) * 0.25;
+      c.halo.scale.set(haloScale, haloScale, 1);
+
+      let dx = playerX - c.x;
+      let dz = playerZ - c.z;
+      let distSq = dx * dx + dz * dz;
+
+      // Smoothly home toward the player when within 8.5u
+      if (distSq < homingRangeSq && distSq > 0.0001) {
+        const dist = Math.sqrt(distSq);
+        const proximityBoost = 1 + (1 - dist / PHOENIX_HOMING_RANGE) * 0.65;
+        const step = Math.min(
+          dist,
+          PHOENIX_HOMING_SPEED * proximityBoost * dt,
+        );
+        c.x += (dx / dist) * step;
+        c.z += (dz / dist) * step;
+        c.group.position.x = c.x;
+        c.group.position.z = c.z;
+
+        dx = playerX - c.x;
+        dz = playerZ - c.z;
+        distSq = dx * dx + dz * dz;
+      }
+
+      if (distSq <= collectDistSq) {
+        const pos = { x: c.x, z: c.z };
+        this.scene.remove(c.group);
+        this.phoenixCinders.splice(i, 1);
+        this.spawnHealPickupBurst(pos.x, pos.z, 0xff8a3d);
+        return {
+          healed: true,
+          pos,
+          label: 'PHOENIX CINDER • +1 HP!',
+        };
+      }
+    }
+
+    return { healed: false, pos: null, label: '' };
+  }
+
   private detonatePropAt(index: number): UrnBlastEvent {
     const p = this.props[index];
     this.scene.remove(p.group);
@@ -1927,7 +2290,9 @@ export class InteractableManager {
             ? 'SPORE BURST!'
             : p.kind === 'lightning'
               ? 'STORM SURGE!'
-              : 'URN BLAST!';
+              : p.kind === 'magma'
+                ? 'MAGMA ERUPTION!'
+                : 'URN BLAST!';
     this.spawnBlastEffect(p.x, p.z, URN_BLAST_RADIUS, p.kind);
     return {
       x: p.x,
@@ -1954,7 +2319,9 @@ export class InteractableManager {
             ? 0x52f28e
             : kind === 'lightning'
               ? 0x6ed4ff
-              : 0xff8c3b;
+              : kind === 'magma'
+                ? 0xff5a1f
+                : 0xff8c3b;
     const ringMat = new THREE.MeshBasicMaterial({
       color: ringColor,
       transparent: true,
@@ -1971,7 +2338,7 @@ export class InteractableManager {
 
     const particles: BlastEffect['particles'] = [];
     const count =
-      kind === 'naval' || kind === 'lightning'
+      kind === 'naval' || kind === 'lightning' || kind === 'magma'
         ? 16
         : kind === 'venom'
           ? 15
@@ -1983,6 +2350,7 @@ export class InteractableManager {
       const isWaterPlume = kind === 'naval' && i % 2 === 0;
       const isSporeCloud = kind === 'venom' && i % 3 !== 0;
       const isLightningGold = kind === 'lightning' && i % 2 === 1;
+      const isMagmaGold = kind === 'magma' && i % 2 === 1;
 
       const geo = isSporeCloud ? this.steamGeo : this.emberGeo;
       const mat =
@@ -1996,9 +2364,13 @@ export class InteractableManager {
               ? isLightningGold
                 ? this.lightningGoldMat
                 : this.lightningSparkMat
-              : isWaterPlume
-                ? this.waterPlumeMat
-                : this.fireEmberMat;
+              : kind === 'magma'
+                ? isMagmaGold
+                  ? this.magmaGoldMat
+                  : this.magmaEmberMat
+                : isWaterPlume
+                  ? this.waterPlumeMat
+                  : this.fireEmberMat;
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(x, 0.65, z);
       if (isWaterPlume) {
@@ -2013,19 +2385,25 @@ export class InteractableManager {
           ? 3.2 + Math.random() * 3.8
           : kind === 'lightning'
             ? 5.0 + Math.random() * 5.0
-            : 4.2 + Math.random() * 4.5;
+            : kind === 'magma'
+              ? 3.8 + Math.random() * 4.8
+              : 4.2 + Math.random() * 4.5;
       const vy = isWaterPlume
         ? 7.2 + Math.random() * 3.8
         : isSporeCloud
           ? 3.6 + Math.random() * 2.8
-          : 4.5 + Math.random() * 3.5;
+          : kind === 'magma'
+            ? 6.2 + Math.random() * 4.2
+            : 4.5 + Math.random() * 3.5;
       const gravity = isWaterPlume
         ? 16
         : isSporeCloud
           ? 6.8
           : kind === 'lightning'
             ? 12
-            : 14;
+            : kind === 'magma'
+              ? 15.5
+              : 14;
 
       particles.push({
         mesh,
@@ -2040,8 +2418,8 @@ export class InteractableManager {
       ring,
       ringMat,
       particles,
-      life: kind === 'venom' ? 0.62 : 0.5,
-      maxLife: kind === 'venom' ? 0.62 : 0.5,
+      life: kind === 'venom' ? 0.62 : kind === 'magma' ? 0.56 : 0.5,
+      maxLife: kind === 'venom' ? 0.62 : kind === 'magma' ? 0.56 : 0.5,
       maxRadius,
     });
   }
@@ -2377,6 +2755,43 @@ export class InteractableManager {
 
         visual.add(base, shaft, collarLow, collarHigh, arcRing, coreMesh);
       } else if (
+        blastKind === 'magma' &&
+        this.geyserConeGeo &&
+        this.geyserRimGeo &&
+        this.geyserFissureGeo &&
+        this.geyserCoreGeo &&
+        this.geyserBasaltMat &&
+        this.geyserLavaMat &&
+        this.geyserCoreMat
+      ) {
+        const cone = new THREE.Mesh(this.geyserConeGeo, this.geyserBasaltMat);
+        cone.position.y = 0.46;
+        cone.castShadow = true;
+        cone.receiveShadow = true;
+
+        const rim = new THREE.Mesh(this.geyserRimGeo, this.geyserLavaMat);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.y = 0.92;
+
+        visual.add(cone, rim);
+
+        for (let f = 0; f < 4; f++) {
+          const fa = (f / 4) * Math.PI * 2 + 0.35;
+          const fissure = new THREE.Mesh(
+            this.geyserFissureGeo,
+            this.geyserLavaMat,
+          );
+          fissure.position.set(Math.cos(fa) * 0.41, 0.44, Math.sin(fa) * 0.41);
+          fissure.rotation.order = 'YXZ';
+          fissure.rotation.y = Math.atan2(Math.cos(fa), Math.sin(fa));
+          fissure.rotation.x = -0.34;
+          visual.add(fissure);
+        }
+
+        coreMesh = new THREE.Mesh(this.geyserCoreGeo, this.geyserCoreMat);
+        coreMesh.position.y = 1.24;
+        visual.add(coreMesh);
+      } else if (
         this.urnBodyGeo &&
         this.urnBandGeo &&
         this.urnCoreGeo &&
@@ -2408,7 +2823,9 @@ export class InteractableManager {
             ? 1.62
             : blastKind === 'venom'
               ? 1.28
-              : 1.35;
+              : blastKind === 'magma'
+                ? 1.22
+                : 1.35;
       halo.scale.set(1.7, 1.7, 1);
       visual.add(halo);
 

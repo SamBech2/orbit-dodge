@@ -219,6 +219,9 @@ export class EnemyManager {
     } else if (biomeId === 'alpine') {
       this.acolyteShotMat.color.setHex(0xa8e6ff);
       this.acolyteShotMat.emissive.setHex(0x3ea8f5);
+    } else if (biomeId === 'volcanic') {
+      this.acolyteShotMat.color.setHex(0xffb36b);
+      this.acolyteShotMat.emissive.setHex(0xff4d1f);
     } else if (biomeId === 'waterworld') {
       this.acolyteShotMat.color.setHex(0x8ef7ff);
       this.acolyteShotMat.emissive.setHex(0x22b5cf);
@@ -1222,7 +1225,9 @@ export class EnemyManager {
           ? 0x52f28e
           : this.biomeId === 'alpine'
             ? 0x72d4ff
-            : PALETTE.enemyProjectile;
+            : this.biomeId === 'volcanic'
+              ? 0xff7338
+              : PALETTE.enemyProjectile;
       const lineColor =
         kind === 'acolyte'
           ? acolyteColor
@@ -1540,6 +1545,9 @@ export class EnemyManager {
     } else if (this.biomeId === 'alpine') {
       primaryColor = 0xe6f6ff;
       secondaryColor = 0x78c8ff;
+    } else if (this.biomeId === 'volcanic') {
+      primaryColor = 0xff8238;
+      secondaryColor = 0x5c403c;
     } else if (this.biomeId === 'waterworld') {
       primaryColor = 0xd8fbff;
       secondaryColor = 0x62e2d6;

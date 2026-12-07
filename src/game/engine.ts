@@ -60,6 +60,7 @@ export class GameEngine {
   private wave10BossSpawned = false;
   private wave10BossDefeated = false;
   private healingZoneCharge = 0;
+  private volcanicKillCounter = 0;
 
   private phase: GamePhase = 'start';
   private rafId = 0;
@@ -128,7 +129,7 @@ export class GameEngine {
       },
       onOpenShowcase: () => {
         this.audio.unlock();
-        this.showcase.open(0);
+        this.showcase.open(0, this.currentBiome.id);
       },
       onSelectUpgrade: (id) => this.applyUpgradeAndResume(id),
       onSelectBiome: (id) => this.selectBiome(id),
@@ -191,6 +192,7 @@ export class GameEngine {
     this.wave10BossSpawned = false;
     this.wave10BossDefeated = false;
     this.healingZoneCharge = 0;
+    this.volcanicKillCounter = 0;
     this.wave = 1;
     this.elapsedSeconds = 0;
     this.comboCount = 0;
@@ -233,6 +235,7 @@ export class GameEngine {
     this.player.reset();
     this.player.setBiome(this.currentBiome);
 
+    this.volcanicKillCounter = 0;
     this.totalRunSeconds = 0;
     this.score = 0;
     this.level = 1;
@@ -477,7 +480,7 @@ export class GameEngine {
       if (entered) {
         this.portal.reset();
         this.input.setEnabled(false);
-        this.audio.playLevelUp();
+        this.audio.playPortalEnter();
         if (this.score > this.bestScore) {
           this.bestScore = this.score;
           this.saveBestScore(this.bestScore);
@@ -501,7 +504,7 @@ export class GameEngine {
       this.triggerBeaconShockwave();
     }
 
-    // Periodic Nova / Glacial Ring / Spore Burst / Cyclone Pulse / Tidal Surge pulse
+    // Periodic Nova / Glacial Ring / Spore Burst / Cyclone Pulse / Caldera Nova / Tidal Surge pulse
     const nova = this.player.updateNovaReady(dt);
     if (nova) {
       if (nova.kind === 'frost') {
@@ -546,6 +549,19 @@ export class GameEngine {
             arcTarget.z,
           );
         }
+      } else if (nova.kind === 'magma') {
+        this.enemies.spawnImpactRing(
+          this.player.position.x,
+          this.player.position.z,
+          0xff6b3d,
+          nova.radius,
+        );
+        this.projectiles.spawnLavaPool(
+          this.player.position.x,
+          this.player.position.z,
+          Math.min(3.4, nova.radius * 0.55),
+          3.0,
+        );
       }
       if (nova.damage > 0) {
         this.triggerRadialShockwave(
@@ -622,6 +638,41 @@ export class GameEngine {
 
       this.audio.playBeaconBurst();
       this.arena.addShake(0.18);
+    }
+
+    // Volcanic Eruption Scorching Cinder Aura — periodic molten scorch pulse
+    const cinder = this.player.updateCinderAura(dt);
+    if (cinder) {
+      const px = this.player.position.x;
+      const pz = this.player.position.z;
+      const rSq = cinder.radius * cinder.radius;
+      this.enemies.spawnImpactRing(px, pz, 0xff6b3d, cinder.radius);
+
+      for (let i = this.enemies.enemies.length - 1; i >= 0; i--) {
+        if (i >= this.enemies.enemies.length) continue;
+        const enemy = this.enemies.enemies[i];
+        const dx = enemy.x - px;
+        const dz = enemy.z - pz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq <= rSq) {
+          const dist = Math.sqrt(dSq) || 1;
+          const ex = enemy.x;
+          const ez = enemy.z;
+          const kind = enemy.kind;
+          const score = enemy.score;
+          const xp = enemy.xp;
+          const isRealmBoss = enemy.isRealmBoss;
+          const killed = this.enemies.damageEnemy(
+            enemy,
+            cinder.damage,
+            (dx / dist) * 4.2,
+            (dz / dist) * 4.2,
+          );
+          if (killed) {
+            this.handleEnemyKilled(ex, ez, kind, score, xp, isRealmBoss);
+          }
+        }
+      }
     }
 
     // Waterworld Whirlpool Sea Mines
@@ -708,7 +759,10 @@ export class GameEngine {
           PLAYER_AUTO_AIM_RANGE,
         ),
       });
-      this.audio.playShoot(this.playerInBeacon || this.feverActive);
+      this.audio.playBiomeShoot(
+        this.currentBiome.attackStyle,
+        this.playerInBeacon || this.feverActive,
+      );
       this.fireTimer = this.player.getFireInterval(
         this.playerInBeacon,
         this.feverActive,
@@ -763,6 +817,25 @@ export class GameEngine {
       },
     );
     this.projectiles.update(dt);
+    this.projectiles.updateLavaPools(
+      dt,
+      this.enemies.enemies,
+      (enemyId, _lx, _lz) => {
+        const enemy = this.enemies.enemies.find((e) => e.id === enemyId);
+        if (!enemy || enemy.hp <= 0) return;
+        const ex = enemy.x;
+        const ez = enemy.z;
+        const kind = enemy.kind;
+        const score = enemy.score;
+        const xp = enemy.xp;
+        const isRealmBoss = enemy.isRealmBoss;
+        this.enemies.spawnImpactRing(ex, ez, 0xff6b3d, 1.2);
+        const killed = this.enemies.damageEnemy(enemy, 1, 0, 0);
+        if (killed) {
+          this.handleEnemyKilled(ex, ez, kind, score, xp, isRealmBoss);
+        }
+      },
+    );
 
     // Resolve collisions
     this.resolveProjectileHits();
@@ -786,7 +859,11 @@ export class GameEngine {
       if (interactResult.healSpeedSurge) {
         this.player.triggerSpeedSurge();
       }
-      this.audio.playPickup(true);
+      if (interactResult.chimeEvent) {
+        this.audio.playWindChime(interactResult.chimeEvent.count);
+      } else {
+        this.audio.playPickup(true);
+      }
       this.spawnWorldPopup(
         interactResult.healPos.x,
         1.6,
@@ -795,7 +872,7 @@ export class GameEngine {
         'heal',
       );
     } else if (interactResult.chimeEvent) {
-      this.audio.playPickup(true);
+      this.audio.playWindChime(interactResult.chimeEvent.count);
       this.player.triggerPop(1.14);
       this.spawnWorldPopup(
         interactResult.chimeEvent.x,
@@ -883,6 +960,9 @@ export class GameEngine {
           arcTarget.z,
         );
       }
+    } else if (blast.kind === 'magma') {
+      this.enemies.spawnImpactRing(blast.x, blast.z, 0xff6b3d, blast.radius);
+      this.projectiles.spawnLavaPool(blast.x, blast.z, 3.0, 3.0);
     }
     this.spawnWorldPopup(
       blast.x,
@@ -950,7 +1030,7 @@ export class GameEngine {
       }
     }
 
-    // Chain-detonate nearby explosive props (Urns / Cryo Crystals / Spore Bulbs / Storm Totems / Powder Kegs)
+    // Chain-detonate nearby explosive props (Urns / Cryo Crystals / Spore Bulbs / Storm Totems / Magma Geysers / Powder Kegs)
     if (chainDepth < 2) {
       const chained = this.interactables.detonateUrnsInRadius(cx, cz, radius);
       for (const blast of chained) {
@@ -965,8 +1045,9 @@ export class GameEngine {
     splashRadius: number,
     splashDamage: number,
     directHitEnemyId: number,
+    ringColor = 0xffb554,
   ): void {
-    this.enemies.spawnImpactRing(hitX, hitZ, 0xffb554, splashRadius);
+    this.enemies.spawnImpactRing(hitX, hitZ, ringColor, splashRadius);
     const radiusSq = splashRadius * splashRadius;
 
     for (let k = this.enemies.enemies.length - 1; k >= 0; k--) {
@@ -1030,13 +1111,21 @@ export class GameEngine {
       const p = this.projectiles.projectiles[i];
       let removed = false;
 
-      // Check explosive props (Urns / Cryo Crystals / Spore Bulbs / Storm Totems / Powder Kegs) along projectile path
+      // Check explosive props (Urns / Cryo Crystals / Spore Bulbs / Storm Totems / Magma Geysers / Powder Kegs) along projectile path
       const urnBlast = this.interactables.checkProjectileHit(
         p.x,
         p.z,
         p.radius,
       );
       if (urnBlast) {
+        if (p.leavesLavaPool) {
+          this.projectiles.spawnLavaPool(
+            p.x,
+            p.z,
+            p.splashRadius > 0 ? p.splashRadius * 0.85 : 2.4,
+            2.6,
+          );
+        }
         this.handleUrnBlast(urnBlast);
         if (p.pierceLeft > 0) {
           p.pierceLeft -= 1;
@@ -1105,6 +1194,16 @@ export class GameEngine {
               p.splashRadius,
               splashDmg,
               enemyId,
+              p.style === 'magmaSplash' ? 0xff6b3d : 0xffb554,
+            );
+          }
+
+          if (p.leavesLavaPool) {
+            this.projectiles.spawnLavaPool(
+              p.x,
+              p.z,
+              p.splashRadius > 0 ? p.splashRadius * 0.85 : 2.4,
+              2.6,
             );
           }
 
@@ -1257,7 +1356,7 @@ export class GameEngine {
     // Check Frost Aegis / Ironclad Hull Plating absorption first (preserves combo!)
     const aegis = this.player.tryAbsorbWithAegis();
     if (aegis.absorbed) {
-      this.audio.playBeaconBurst();
+      this.audio.playAegisBlock(aegis.kind);
       this.arena.addShake(0.3);
       const ringColor = aegis.kind === 'frost' ? 0x7eeeff : 0xf5ca73;
       this.enemies.spawnImpactRing(
@@ -1377,6 +1476,14 @@ export class GameEngine {
       totalMult > 1 || kind === 'warlord' ? 'gold' : 'score',
     );
 
+    if (this.currentBiome.healingStyle === 'phoenixCinder') {
+      this.volcanicKillCounter += 1;
+      if (this.volcanicKillCounter % 8 === 0) {
+        this.interactables.spawnPhoenixCinder(x, z);
+        this.spawnWorldPopup(x, 1.75, z, 'PHOENIX CINDER!', 'gold');
+      }
+    }
+
     if (isRealmBoss && !this.wave10BossDefeated) {
       this.wave10BossDefeated = true;
       this.clearedBiomes = markBiomeCleared(this.currentBiome.id);
@@ -1386,7 +1493,7 @@ export class GameEngine {
         : this.currentBiome.atmosphere.portalColor;
       const portalLabel = next ? next.name : 'GRAND VICTORY';
       this.portal.open(0, 0, portalColor, portalLabel);
-      this.audio.playBeaconBurst();
+      this.audio.playPortalOpen();
       this.hud.showWaveToast(
         next
           ? `REALM PORTAL OPEN — ENTER TO TRAVEL TO ${next.name.toUpperCase()}`

@@ -48,11 +48,11 @@ All characters share a unified mythic desert aesthetic driven by sleek elongated
   - **Blazing Orbit Chakrams** *(Orbiting Shield Lv 2+ & Sunstone Nova Lv 2+)* — Evolves shields into fast-spinning golden chakram rings dealing 2× damage.
 - **Controls:** One-thumb floating virtual joystick (mobile) + `WASD`/Arrows (desktop), auto-aim & auto-fire, chargeable **Sunstone Beacon** with healing shockwave, Pause/Mute HUD controls, and Warm Golden Hour Fantasy UI.
 
-## 5. Multi-Biome Expansion (5 Active Realms & Wave 10 Portal Progression)
-Players can choose their starting realm live on the Start Screen (with instant 3D arena & hero preview and persistent `★ CLEARED` badges) or progress sequentially across all 5 active realms with full build & rank carry-over:
+## 5. Multi-Biome Expansion (6 Active Realms, 6-Biome Showcase & Procedural Audio)
+Players can choose their starting realm live on the Start Screen across a responsive 6-realm selector (with instant 3D arena & hero preview and persistent `★ CLEARED` badges) or progress sequentially across all **6 active realms** with full build & rank carry-over:
 
 1. **Sunstone Desert** *(Dune Ranger • Pharaoh Warlord)*:
-   - Golden Hour sandstone ruins, `biped` locomotion, auto-aiming **Sun-Arrows**, **Orbiting Sun-Shields**, **Explosive Sunstone Urns**, and **Oasis Healing Lotus** blooms in the NW oasis.
+   - Golden Hour sandstone ruins, `biped` locomotion, auto-aiming **Sun-Arrows** (*Solar Rain Volley* evolution), **Orbiting Sun-Shields** & **Sunstone Nova** (*Blazing Orbit Chakrams* evolution), **Explosive Sunstone Urns**, and **Oasis Healing Lotus** blooms in the NW oasis.
 2. **Frozen Tundra** *(Frost Warden • Glacier Jotunn)*:
    - Aurora-lit glacial basin with custom snow/diamond-dust GLSL terrain shader, crystalline ice archways, glacier ridges, snow-laden pines, and animated Aurora Borealis curtains.
    - Fluid `skating` glide locomotion, piercing **Frost Lances** that chill foes and shatter into 3 radial ice splinters on kill, recharging **Frost Aegis** cryo-barrier (absorbs a hit & shatters to chill nearby enemies while preserving combo), **Cryo Crystals** (frost blasts), and a steaming NE **Thermal Hot-Spring** sanctuary that charges restoration while standing inside.
@@ -62,9 +62,16 @@ Players can choose their starting realm live on the Start Screen (with instant 3
 4. **Alpine Valley** *(Gale Strider • Sky Sovereign)*:
    - Sunlit summit sanctuary with alpine wildflower meadow & granite cliff GLSL terrain, towering granite wind-arches, windswept mountain pines, golden wind-braziers, and drifting cloud ribbons.
    - Nimble `biped` locomotion, electrified **Storm Spears** that arc 3D **Chain Lightning** across nearby foes (*Tempest Arc* evolution), **Zephyr Gust Barrier** orbiting cyclone rings + periodic **Cyclone Deflect Pulse** (destroys enemy projectiles & shoves swarming foes back) + **Cyclone Pulse** (*Cyclone Ward* evolution), crackling **Storm Totems** (lightning surge blasts), and trio **Resonant Wind Shrines** (chime 3 golden wind gates for `+1 HP` & a tailwind gale).
-5. **Waterworld** *(Corsair Captain • Abyssal Kraken Sovereign)*:
+5. **Volcanic Eruption** *(Ashen Forgemaster • Obsidian Colossus)*:
+   - Twilight ember-lit obsidian caldera with custom volcanic basalt & glowing magma-fissure GLSL terrain shader, obsidian archways, fractured basalt ramparts, jagged volcanic spires, molten crucible braziers, a bubbling SW **Magma Forge Vent**, towering erupting outer volcanoes, and rising glowing ash embers.
+   - Grounded `biped` locomotion, explosive **Magma Orbs** with molten AoE splash that leave scorching **Lava Pools** dealing periodic burn damage (*Supernova Barrage* evolution), **Obsidian Bulwark** orbiting molten plates + pulsing **Scorching Cinder Aura** + lava-pooling **Caldera Nova** (*Inferno Crown* evolution), pressurized **Unstable Magma Geysers** (lava-pooling magma blasts), and homing **Phoenix Cinders** spawned every 8 kills and periodically from the Forge Vent (`+1 HP` & ember speed surge).
+6. **Waterworld** *(Pirate Captain & Gilded Sloop • Abyssal Kraken Sovereign)*:
    - Seamless open animated GLSL ocean arena (`radius = 48` marked by a glowing golden nautical boundary ring) with Sea-Stack rock arches, tilted sunken shipwreck hulls, floating harbor buoy lanterns, distant tropical atolls, and a rotating-beam gilded lighthouse.
    - Playable **Pirate Ship & Masked Captain** (`ship` locomotion with rudder turning, banking heel, bow-lift, and foamy stern wake), **Twin Broadside Cannons + Swivel Bow-Chaser** with AoE splash damage, **Ironclad Hull Plating** hit-shield + wake-deployed **Whirlpool Sea Mines**, bobbing **Powder Kegs**, and drifting **Salvage Repair Barrels**.
-6. **Wave 10 Biome Lord Lock & 3D Realm Portal:**
+7. **Full 6-Biome 3D Character & Bestiary Showcase:**
+   - Accessible directly from the Start Screen and synchronized automatically to the currently selected realm. Features realm tabs for all 6 biomes (**48 bespoke 3D rigs** — 6 playable heroes including the **Pirate Captain & Gilded Sloop** plus all 42 biome-themed foes & Biome Lords), dynamic biome-tinted pedestal lighting & backgrounds, tuned framing for large ships & colossi, 360° orbit drag, and Active/Idle animation preview.
+8. **Biome-Specific Procedural Web Audio (`src/game/audio.ts`):**
+   - Synthesizes distinct zero-asset Web Audio cues tailored to each realm's kit: golden bow twangs (Desert), crystalline ice chimes (Tundra), airy spinning blade whirrs (Rainforest), crackling electric zings (Alpine), deep molten magma thumps (Volcanic), and punchy naval cannon booms (Waterworld), plus dedicated Frost Aegis shatter / Ironclad Hull clang blocks, ascending pentatonic Alpine Wind-Chime harmonies, and mythic Realm Portal open/enter chord swells.
+9. **Wave 10 Biome Lord Lock & 3D Realm Portal Progression:**
    - Waves 1–9 escalate every 20 seconds (Wave 5 spawns a mid-stage Biome Lord that drops a double-upgrade Relic Chest).
-   - Reaching Wave 10 locks progression and summons the scaled **Wave 10 Biome Lord** (`isRealmBoss`). Defeating the Biome Lord marks the realm cleared and opens a dramatic 3D **Realm Transition Portal** with a directional HUD pointer; stepping or sailing inside advances to the next realm (carrying over score, level, upgrades, and full HP) or crowns the player with **Grand Victory** after conquering all 5 active realms.
+   - Reaching Wave 10 locks progression and summons the scaled **Wave 10 Biome Lord** (`isRealmBoss`). Defeating the Biome Lord marks the realm cleared and opens a dramatic 3D **Realm Transition Portal** with a directional HUD pointer; stepping or sailing inside advances to the next realm (carrying over score, level, upgrades, and full HP) or crowns the player with **Grand Victory** after conquering all 6 active realms.

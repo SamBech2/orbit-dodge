@@ -4,12 +4,14 @@ import { DESERT_BIOME } from './desert';
 import { RAINFOREST_BIOME } from './rainforest';
 import { TUNDRA_BIOME } from './tundra';
 import type { BiomeConfig } from './types';
+import { VOLCANIC_BIOME } from './volcanic';
 import { WATERWORLD_BIOME } from './waterworld';
 
 export { ALPINE_BIOME } from './alpine';
 export { DESERT_BIOME } from './desert';
 export { RAINFOREST_BIOME } from './rainforest';
 export { TUNDRA_BIOME } from './tundra';
+export { VOLCANIC_BIOME } from './volcanic';
 export { WATERWORLD_BIOME } from './waterworld';
 export type {
   BiomeArenaLayout,
@@ -25,14 +27,16 @@ export const ACTIVE_BIOMES: BiomeConfig[] = [
   TUNDRA_BIOME,
   RAINFOREST_BIOME,
   ALPINE_BIOME,
+  VOLCANIC_BIOME,
   WATERWORLD_BIOME,
 ];
 
-export const BIOME_MAP: Partial<Record<BiomeId, BiomeConfig>> = {
+export const BIOME_MAP: Record<BiomeId, BiomeConfig> = {
   desert: DESERT_BIOME,
   tundra: TUNDRA_BIOME,
   rainforest: RAINFOREST_BIOME,
   alpine: ALPINE_BIOME,
+  volcanic: VOLCANIC_BIOME,
   waterworld: WATERWORLD_BIOME,
 };
 

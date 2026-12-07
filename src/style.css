@@ -1009,6 +1009,49 @@ body,
   margin-top: 2px;
 }
 
+.showcase-biome-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.biome-tab-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(238, 192, 108, 0.28);
+  background: rgba(28, 20, 31, 0.78);
+  color: var(--sand-muted);
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease,
+    background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.biome-tab-btn:hover,
+.biome-tab-btn:focus-visible {
+  border-color: var(--tab-accent, var(--gold-bright));
+  color: var(--ivory);
+  background: rgba(44, 32, 48, 0.92);
+  outline: none;
+}
+
+.biome-tab-btn.active {
+  border-color: var(--tab-accent, var(--gold-bright));
+  background: linear-gradient(
+    135deg,
+    rgba(56, 40, 56, 0.96),
+    rgba(28, 21, 34, 0.96)
+  );
+  color: var(--tab-accent, var(--gold-bright));
+  box-shadow:
+    0 0 0 1px var(--tab-accent, var(--gold-bright)),
+    0 0 14px rgba(18, 10, 22, 0.5);
+}
+
 .showcase-stage {
   position: relative;
   width: 100%;
@@ -1400,6 +1443,7 @@ body,
   }
 
   .biome-selector {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
     margin-bottom: 12px;
   }
@@ -1432,6 +1476,16 @@ body,
   .game-title {
     font-size: 1.66rem;
     margin-bottom: 6px;
+  }
+
+  .showcase-biome-tabs {
+    gap: 5px;
+    margin-bottom: 8px;
+  }
+
+  .biome-tab-btn {
+    padding: 3px 8px;
+    font-size: 0.62rem;
   }
 
   .showcase-stage {
