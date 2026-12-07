@@ -349,7 +349,12 @@ export class GameEngine {
       this.player.position.z,
       this.beacon.active,
       dt,
+      this.arena.camera.quaternion,
       () => this.audio.playSniperFire(),
+      () => {
+        this.arena.addShake(0.6);
+        this.audio.playBeaconBurst();
+      },
     );
     this.projectiles.update(dt);
 
@@ -663,6 +668,13 @@ export class GameEngine {
     const beaconScreenPos = this.beacon.active
       ? this.arena.projectToScreen(this.beacon.x, 1.5, this.beacon.z)
       : null;
+    const gateWarningScreenPos =
+      this.phase === 'playing'
+        ? this.arena.getOffscreenPulsingGateScreenPos(
+            this.player.position.x,
+            this.player.position.z,
+          )
+        : null;
 
     this.hud.render({
       phase: this.phase,
@@ -681,6 +693,7 @@ export class GameEngine {
       beaconTriggered: this.beacon.triggered,
       playerInBeacon: this.playerInBeacon,
       beaconScreenPos,
+      gateWarningScreenPos,
       muted: this.audio.isMuted(),
       upgrades: this.player.upgrades,
     });

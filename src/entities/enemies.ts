@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getRuneCircleTexture } from '../game/charTextures';
 import {
   getOasisSpeedMultiplier,
   intersectsArenaStatics,
@@ -42,6 +43,10 @@ export interface EnemyEntity {
   aimDirX: number;
   aimDirZ: number;
   aimLine: THREE.Mesh | null;
+  // Diegetic world-space HP bar for tough enemies (scorpion, juggernaut, warlord)
+  hpBarGroup: THREE.Group | null;
+  hpBarFill: THREE.Mesh | null;
+  hpBarHeight: number;
 }
 
 export interface EnemyProjectile {
@@ -61,9 +66,13 @@ interface PendingSpawn {
   z: number;
   timer: number;
   duration: number;
-  ringMesh: THREE.Mesh;
-  fillMesh: THREE.Mesh;
-  fillMat: THREE.MeshBasicMaterial;
+  isBoss: boolean;
+  runeMesh: THREE.Mesh;
+  runeMat: THREE.MeshBasicMaterial;
+  outerSeal: THREE.Mesh;
+  outerSealMat: THREE.MeshBasicMaterial;
+  beamMesh: THREE.Mesh;
+  beamMat: THREE.MeshBasicMaterial;
 }
 
 interface BurstParticle {
@@ -73,6 +82,8 @@ interface BurstParticle {
   vz: number;
   life: number;
   maxLife: number;
+  gravity: number;
+  expand: boolean;
 }
 
 interface ImpactRing {
@@ -89,12 +100,16 @@ export class EnemyManager {
 
   private readonly scene: THREE.Scene;
   private readonly particleGeo: THREE.BoxGeometry;
-  private readonly warningRingGeo: THREE.RingGeometry;
-  private readonly warningFillGeo: THREE.CircleGeometry;
+  private readonly sandPuffGeo: THREE.SphereGeometry;
+  private readonly runePlaneGeo: THREE.PlaneGeometry;
+  private readonly beamGeo: THREE.CylinderGeometry;
   private readonly impactRingGeo: THREE.RingGeometry;
   private readonly acolyteShotGeo: THREE.OctahedronGeometry;
   private readonly acolyteShotMat: THREE.MeshStandardMaterial;
   private readonly aimLineGeo: THREE.PlaneGeometry;
+  private readonly hpBgGeo: THREE.PlaneGeometry;
+  private readonly hpFillGeo: THREE.PlaneGeometry;
+  private readonly hpBgMat: THREE.MeshBasicMaterial;
 
   private readonly pendingSpawns: PendingSpawn[] = [];
   private readonly particles: BurstParticle[] = [];
@@ -104,18 +119,27 @@ export class EnemyManager {
   constructor(scene: THREE.Scene) {
     this.scene = scene;
     this.particleGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
-    this.warningRingGeo = new THREE.RingGeometry(0.75, 0.96, 28);
-    this.warningFillGeo = new THREE.CircleGeometry(0.78, 28);
+    this.sandPuffGeo = new THREE.SphereGeometry(0.28, 7, 7);
+    this.runePlaneGeo = new THREE.PlaneGeometry(2.6, 2.6);
+    this.beamGeo = new THREE.CylinderGeometry(0.45, 1.05, 8.5, 18, 1, true);
     this.impactRingGeo = new THREE.RingGeometry(0.72, 1.0, 32);
     this.acolyteShotGeo = new THREE.OctahedronGeometry(0.26, 0);
     this.acolyteShotMat = new THREE.MeshStandardMaterial({
       color: 0x9bd3ff,
       emissive: 0x4b87c4,
-      emissiveIntensity: 0.7,
+      emissiveIntensity: 0.78,
       roughness: 0.25,
       metalness: 0.1,
     });
     this.aimLineGeo = new THREE.PlaneGeometry(0.15, 1);
+    this.hpBgGeo = new THREE.PlaneGeometry(1.5, 0.22);
+    this.hpFillGeo = new THREE.PlaneGeometry(1.4, 0.14);
+    this.hpBgMat = new THREE.MeshBasicMaterial({
+      color: 0x241822,
+      transparent: true,
+      opacity: 0.85,
+      depthTest: false,
+    });
   }
 
   public reset(): void {
@@ -125,10 +149,7 @@ export class EnemyManager {
     this.enemies.length = 0;
 
     for (const pending of this.pendingSpawns) {
-      this.scene.remove(pending.ringMesh);
-      this.scene.remove(pending.fillMesh);
-      (pending.ringMesh.material as THREE.Material).dispose();
-      pending.fillMat.dispose();
+      this.cleanupPendingSpawn(pending);
     }
     this.pendingSpawns.length = 0;
 
@@ -162,10 +183,9 @@ export class EnemyManager {
     mode: 'gate' | 'ring',
     onGatePulse?: (gateIndex: number, duration: number) => void,
   ): void {
-    // Dune Jackals hunt in coordinated packs of 2-3 from the same gate
     const packSize = kind === 'jackal' ? (wave >= 3 ? 3 : 2) : 1;
-    const duration =
-      kind === 'warlord' ? 1.4 : mode === 'gate' ? 0.95 : 1.15;
+    const isBoss = kind === 'warlord';
+    const duration = isBoss ? 1.8 : mode === 'gate' ? 1.05 : 1.25;
 
     let baseSpawnX = 0;
     let baseSpawnZ = 0;
@@ -190,14 +210,14 @@ export class EnemyManager {
       const chosen = pool[Math.floor(Math.random() * pool.length)];
       tangentX = -Math.sin(chosen.gate.angle);
       tangentZ = Math.cos(chosen.gate.angle);
-      baseSpawnX = chosen.gate.x - Math.cos(chosen.gate.angle) * 0.7;
-      baseSpawnZ = chosen.gate.z - Math.sin(chosen.gate.angle) * 0.7;
-      onGatePulse?.(chosen.index, duration);
+      baseSpawnX = chosen.gate.x - Math.cos(chosen.gate.angle) * 1.4;
+      baseSpawnZ = chosen.gate.z - Math.sin(chosen.gate.angle) * 1.4;
+      onGatePulse?.(chosen.index, duration + 0.35);
     } else {
       let found = false;
-      for (let attempt = 0; attempt < 16; attempt++) {
+      for (let attempt = 0; attempt < 20; attempt++) {
         const angle = Math.random() * Math.PI * 2;
-        const dist = 4.5 + Math.random() * (ARENA_RADIUS - 7.5);
+        const dist = 5.5 + Math.random() * (ARENA_RADIUS - 10.5);
         const cx = Math.cos(angle) * dist;
         const cz = Math.sin(angle) * dist;
         if (this.isSafeSpawnPoint(cx, cz, playerX, playerZ)) {
@@ -210,63 +230,93 @@ export class EnemyManager {
       if (!found) {
         const awayAngle =
           Math.atan2(-playerZ, -playerX) + (Math.random() - 0.5) * 0.8;
-        baseSpawnX = Math.cos(awayAngle) * (ARENA_RADIUS - 3);
-        baseSpawnZ = Math.sin(awayAngle) * (ARENA_RADIUS - 3);
+        baseSpawnX = Math.cos(awayAngle) * (ARENA_RADIUS - 5);
+        baseSpawnZ = Math.sin(awayAngle) * (ARENA_RADIUS - 5);
       }
     }
 
-    const color =
-      kind === 'warlord'
-        ? PALETTE.warlord
-        : kind === 'viper'
-          ? PALETTE.viper
-          : PALETTE.spawnWarning;
-    const scale =
-      kind === 'warlord'
-        ? 1.9
-        : kind === 'juggernaut' || kind === 'scorpion'
-          ? 1.25
-          : 0.92;
+    const runeTex = getRuneCircleTexture();
+    const color = isBoss
+      ? 0xff5a6e
+      : kind === 'viper'
+        ? 0x4fd1c5
+        : PALETTE.spawnWarning;
+    const baseScale = isBoss
+      ? 2.35
+      : kind === 'juggernaut' || kind === 'scorpion'
+        ? 1.32
+        : 0.96;
 
     for (let i = 0; i < packSize; i++) {
-      const spread = (i - (packSize - 1) / 2) * 1.25;
+      const spread = (i - (packSize - 1) / 2) * 1.35;
       const sx = baseSpawnX + tangentX * spread;
       const sz = baseSpawnZ + tangentZ * spread;
 
-      const ringMat = new THREE.MeshBasicMaterial({
+      // Rotating inner geometric runic summoning seal
+      const runeMat = new THREE.MeshBasicMaterial({
+        map: runeTex,
         color,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
+        depthWrite: false,
       });
-      const ringMesh = new THREE.Mesh(this.warningRingGeo, ringMat);
-      ringMesh.rotation.x = -Math.PI / 2;
-      ringMesh.position.set(sx, 0.04, sz);
-      ringMesh.scale.setScalar(scale);
-      this.scene.add(ringMesh);
+      const runeMesh = new THREE.Mesh(this.runePlaneGeo, runeMat);
+      runeMesh.rotation.x = -Math.PI / 2;
+      runeMesh.position.set(sx, 0.045, sz);
+      runeMesh.scale.setScalar(0.25);
+      this.scene.add(runeMesh);
 
-      const fillMat = new THREE.MeshBasicMaterial({
-        color,
+      // Counter-rotating outer golden summoning halo seal
+      const outerSealMat = new THREE.MeshBasicMaterial({
+        map: runeTex,
+        color: isBoss ? PALETTE.goldPickup : color,
         transparent: true,
-        opacity: 0.28,
+        opacity: isBoss ? 0.85 : 0.45,
+        blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
+        depthWrite: false,
       });
-      const fillMesh = new THREE.Mesh(this.warningFillGeo, fillMat);
-      fillMesh.rotation.x = -Math.PI / 2;
-      fillMesh.position.set(sx, 0.035, sz);
-      fillMesh.scale.setScalar(0.05);
-      this.scene.add(fillMesh);
+      const outerSeal = new THREE.Mesh(this.runePlaneGeo, outerSealMat);
+      outerSeal.rotation.x = -Math.PI / 2;
+      outerSeal.position.set(sx, 0.04, sz);
+      outerSeal.scale.setScalar(baseScale * 1.25);
+      this.scene.add(outerSeal);
+
+      // Rising translucent vertical summoning light beam (dramatic pillar for Boss Ritual!)
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: isBoss ? 0xff9254 : color,
+        transparent: true,
+        opacity: 0.05,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const beamMesh = new THREE.Mesh(this.beamGeo, beamMat);
+      const beamHeightScale = isBoss ? 1.85 : mode === 'ring' ? 0.9 : 0.65;
+      beamMesh.scale.set(
+        baseScale * 0.72,
+        beamHeightScale,
+        baseScale * 0.72,
+      );
+      beamMesh.position.set(sx, 4.25 * beamHeightScale, sz);
+      this.scene.add(beamMesh);
 
       this.pendingSpawns.push({
         kind,
         wave,
         x: sx,
         z: sz,
-        timer: duration + i * 0.08,
-        duration: duration + i * 0.08,
-        ringMesh,
-        fillMesh,
-        fillMat,
+        timer: duration + i * 0.09,
+        duration: duration + i * 0.09,
+        isBoss,
+        runeMesh,
+        runeMat,
+        outerSeal,
+        outerSealMat,
+        beamMesh,
+        beamMat,
       });
     }
   }
@@ -291,6 +341,13 @@ export class EnemyManager {
     enemy.vx += knockbackX * kbResist;
     enemy.vz += knockbackZ * kbResist;
 
+    if (enemy.hpBarGroup && enemy.hpBarFill) {
+      enemy.hpBarGroup.visible = true;
+      const ratio = Math.max(0.001, enemy.hp / enemy.maxHp);
+      enemy.hpBarFill.scale.x = ratio;
+      enemy.hpBarFill.position.x = -(1 - ratio) * 0.7;
+    }
+
     if (enemy.hp <= 0) {
       this.spawnDeathBurst(
         enemy.x,
@@ -307,7 +364,7 @@ export class EnemyManager {
           enemy.x,
           enemy.z,
           enemy.baseColor,
-          enemy.kind === 'warlord' ? 4.5 : 2.3,
+          enemy.kind === 'warlord' ? 5.2 : 2.5,
         );
       }
       this.removeEnemy(enemy);
@@ -325,8 +382,10 @@ export class EnemyManager {
     const material = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.68,
+      blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
+      depthWrite: false,
     });
     const mesh = new THREE.Mesh(this.impactRingGeo, material);
     mesh.rotation.x = -Math.PI / 2;
@@ -337,8 +396,8 @@ export class EnemyManager {
     this.impactRings.push({
       mesh,
       material,
-      life: 0.32,
-      maxLife: 0.32,
+      life: 0.36,
+      maxLife: 0.36,
       maxRadius,
     });
   }
@@ -375,29 +434,48 @@ export class EnemyManager {
     playerZ: number,
     beaconConverge: boolean,
     dt: number,
+    cameraQuat?: THREE.Quaternion,
     onAcolyteFire?: () => void,
+    onBossMaterialize?: () => void,
   ): void {
-    // 1. Update telegraphed pending spawns
+    // 1. Update dramatic telegraphed summoning circles & beams
     for (let i = this.pendingSpawns.length - 1; i >= 0; i--) {
       const p = this.pendingSpawns[i];
       p.timer -= dt;
       const progress = Math.min(1, 1 - p.timer / p.duration);
-      const targetScale =
-        p.kind === 'warlord'
-          ? 1.9
-          : p.kind === 'juggernaut' || p.kind === 'scorpion'
-            ? 1.25
-            : 0.92;
-      p.fillMesh.scale.setScalar(Math.max(0.05, progress * targetScale));
-      p.fillMat.opacity = 0.22 + progress * 0.35;
+      const targetScale = p.isBoss
+        ? 2.35
+        : p.kind === 'juggernaut' || p.kind === 'scorpion'
+          ? 1.32
+          : 0.96;
+
+      p.runeMesh.scale.setScalar(0.25 + progress * targetScale);
+      p.runeMesh.rotation.z += dt * (p.isBoss ? 3.8 : 2.6);
+      p.runeMat.opacity = 0.45 + progress * 0.5;
+
+      p.outerSeal.rotation.z -= dt * (p.isBoss ? 2.4 : 1.5);
+      p.outerSealMat.opacity = (p.isBoss ? 0.55 : 0.3) + progress * 0.45;
+
+      // Surge light beam right before eruption
+      p.beamMat.opacity = Math.pow(progress, 1.8) * (p.isBoss ? 0.48 : 0.26);
+      const beamPulse = 0.65 + progress * 0.45;
+      p.beamMesh.scale.x = targetScale * 0.72 * beamPulse;
+      p.beamMesh.scale.z = targetScale * 0.72 * beamPulse;
 
       if (p.timer <= 0) {
-        this.scene.remove(p.ringMesh);
-        this.scene.remove(p.fillMesh);
-        (p.ringMesh.material as THREE.Material).dispose();
-        p.fillMat.dispose();
+        this.cleanupPendingSpawn(p);
         this.pendingSpawns.splice(i, 1);
+        this.spawnSandEruption(p.x, p.z, p.isBoss ? 14 : 6);
+        this.spawnImpactRing(
+          p.x,
+          p.z,
+          p.isBoss ? PALETTE.goldPickup : PALETTE.spawnWarning,
+          p.isBoss ? 5.6 : 2.1,
+        );
         this.materializeEnemy(p.kind, p.wave, p.x, p.z);
+        if (p.isBoss) {
+          onBossMaterialize?.();
+        }
       }
     }
 
@@ -418,14 +496,12 @@ export class EnemyManager {
       let targetVz = dirZ * e.speed * convergeBoost;
 
       if (e.kind === 'viper') {
-        // S-curve serpentine weaving perpendicular to pursuit vector
         const waveSide = Math.sin(e.behaviorPhase * 5.2) * 0.72;
         const perpX = -dirZ;
         const perpZ = dirX;
         targetVx = (dirX + perpX * waveSide) * e.speed * convergeBoost;
         targetVz = (dirZ + perpZ * waveSide) * e.speed * convergeBoost;
       } else if (e.kind === 'scorpion') {
-        // Periodic short-range pincer lunge burst
         if (e.lungeTimer > 0) {
           e.lungeTimer -= dt;
           targetVx = dirX * e.speed * 2.15;
@@ -439,7 +515,6 @@ export class EnemyManager {
           }
         }
       } else if (e.kind === 'acolyte') {
-        // Sun-Cult Acolyte keeps range & telegraphs aimed arcane bolts
         if (e.telegraphTimer > 0) {
           targetVx = 0;
           targetVz = 0;
@@ -460,7 +535,7 @@ export class EnemyManager {
             targetVz = dirX * e.speed * 0.65;
           }
           e.attackCooldown -= dt;
-          if (e.attackCooldown <= 0 && dist < 16) {
+          if (e.attackCooldown <= 0 && dist < 17) {
             e.telegraphTimer = 1.05;
             e.aimDirX = dirX;
             e.aimDirZ = dirZ;
@@ -496,7 +571,7 @@ export class EnemyManager {
         }
       }
 
-      // Resolve archway column, torch brazier & crumbling temple wall collisions
+      // Watertight solid structure collision resolution
       resolveArenaStaticCollisions(e, e.radius);
 
       // Clamp to arena
@@ -517,14 +592,19 @@ export class EnemyManager {
         e.rig.root.rotation.y = Math.atan2(e.vx, e.vz);
       }
 
-      // Character-specific procedural animation
       e.rig.updateAnim(moveSpeed, dt);
 
-      // Scale-pop recovery
+      // Update diegetic world-space HP bar billboarding above heavy enemies
+      if (e.hpBarGroup) {
+        e.hpBarGroup.position.set(e.x, e.hpBarHeight, e.z);
+        if (cameraQuat) {
+          e.hpBarGroup.quaternion.copy(cameraQuat);
+        }
+      }
+
       e.popScale += (1 - e.popScale) * Math.min(1, dt * 14);
       e.rig.root.scale.setScalar(e.popScale);
 
-      // Hit-flash feedback
       if (e.hitFlashTimer > 0) {
         e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
         if (!e.wasFlashing) {
@@ -541,7 +621,7 @@ export class EnemyManager {
       }
     }
 
-    // 3. Update enemy arcane projectiles (blocked by sandstone cover pillars)
+    // 3. Update enemy arcane projectiles (blocked by pillars & temple walls)
     const maxShotDistSq = (ARENA_RADIUS + 2) * (ARENA_RADIUS + 2);
     for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
       const ep = this.enemyProjectiles[i];
@@ -553,7 +633,6 @@ export class EnemyManager {
       ep.mesh.rotation.y += dt * 7;
 
       const blocked = intersectsArenaStatics(ep.x, ep.z, ep.radius);
-
       if (
         blocked ||
         ep.life <= 0 ||
@@ -563,7 +642,7 @@ export class EnemyManager {
       }
     }
 
-    // 4. Update death burst particles
+    // 4. Update death shards & erupting sand-cloud bursts
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
@@ -573,14 +652,21 @@ export class EnemyManager {
         this.particles.splice(i, 1);
         continue;
       }
-      p.vy -= 14 * dt;
+      p.vy -= p.gravity * dt;
       p.mesh.position.x += p.vx * dt;
       p.mesh.position.y = Math.max(0.12, p.mesh.position.y + p.vy * dt);
       p.mesh.position.z += p.vz * dt;
-      p.mesh.rotation.x += dt * 6;
-      p.mesh.rotation.y += dt * 5;
       const ratio = p.life / p.maxLife;
-      p.mesh.scale.setScalar(Math.max(0.01, ratio));
+      if (p.expand) {
+        const s = 0.6 + (1 - ratio) * 1.9;
+        p.mesh.scale.setScalar(s);
+        const m = p.mesh.material as THREE.MeshBasicMaterial;
+        m.opacity = ratio * 0.58;
+      } else {
+        p.mesh.rotation.x += dt * 6;
+        p.mesh.rotation.y += dt * 5;
+        p.mesh.scale.setScalar(Math.max(0.01, ratio));
+      }
     }
 
     // 5. Update expanding impact rings
@@ -595,7 +681,7 @@ export class EnemyManager {
       }
       const progress = 1 - r.life / r.maxLife;
       r.mesh.scale.setScalar(0.35 + progress * r.maxRadius);
-      r.material.opacity = (1 - progress) * 0.65;
+      r.material.opacity = (1 - progress) * 0.68;
     }
   }
 
@@ -615,7 +701,7 @@ export class EnemyManager {
       const lineMat = new THREE.MeshBasicMaterial({
         color: PALETTE.enemyProjectile,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.58,
         side: THREE.DoubleSide,
       });
       aimLine = new THREE.Mesh(this.aimLineGeo, lineMat);
@@ -623,6 +709,34 @@ export class EnemyManager {
       aimLine.position.y = 0.08;
       aimLine.visible = false;
       this.scene.add(aimLine);
+    }
+
+    // Diegetic HP bar above tough enemies (Scorpion, Juggernaut, Pharaoh Warlord)
+    let hpBarGroup: THREE.Group | null = null;
+    let hpBarFill: THREE.Mesh | null = null;
+    const hpBarHeight =
+      kind === 'warlord' ? 3.85 : kind === 'juggernaut' ? 2.7 : 1.95;
+
+    if (kind === 'scorpion' || kind === 'juggernaut' || kind === 'warlord') {
+      hpBarGroup = new THREE.Group();
+      const bg = new THREE.Mesh(this.hpBgGeo, this.hpBgMat);
+      bg.renderOrder = 20;
+
+      const fillMat = new THREE.MeshBasicMaterial({
+        color: kind === 'warlord' ? PALETTE.goldPickup : PALETTE.player,
+        depthTest: false,
+      });
+      hpBarFill = new THREE.Mesh(this.hpFillGeo, fillMat);
+      hpBarFill.position.z = 0.01;
+      hpBarFill.renderOrder = 21;
+
+      hpBarGroup.add(bg, hpBarFill);
+      if (kind === 'warlord') {
+        hpBarGroup.scale.setScalar(1.45);
+      }
+      hpBarGroup.position.set(x, hpBarHeight, z);
+      hpBarGroup.visible = kind === 'warlord';
+      this.scene.add(hpBarGroup);
     }
 
     const hpScale = 1 + Math.floor((wave - 1) / 3) * 0.36;
@@ -656,12 +770,15 @@ export class EnemyManager {
       aimDirX: 0,
       aimDirZ: 1,
       aimLine,
+      hpBarGroup,
+      hpBarFill,
+      hpBarHeight,
     });
   }
 
   private updateAcolyteLine(e: EnemyEntity, playerDist: number): void {
     if (!e.aimLine) return;
-    const len = Math.min(16, Math.max(4, playerDist + 2));
+    const len = Math.min(18, Math.max(4, playerDist + 2));
     e.aimLine.scale.set(1, len, 1);
     e.aimLine.position.set(
       e.x + e.aimDirX * (len * 0.5),
@@ -672,7 +789,7 @@ export class EnemyManager {
   }
 
   private fireAcolyteShot(e: EnemyEntity): void {
-    const speed = 11.5;
+    const speed = 11.8;
     const mesh = new THREE.Mesh(this.acolyteShotGeo, this.acolyteShotMat);
     mesh.position.set(e.x, 1.05, e.z);
     mesh.castShadow = true;
@@ -685,7 +802,7 @@ export class EnemyManager {
       vx: e.aimDirX * speed,
       vz: e.aimDirZ * speed,
       radius: 0.28,
-      life: 2.2,
+      life: 2.3,
     });
   }
 
@@ -700,7 +817,16 @@ export class EnemyManager {
     if (pdx * pdx + pdz * pdz < SAFE_SPAWN_DISTANCE * SAFE_SPAWN_DISTANCE) {
       return false;
     }
-    return !intersectsArenaStatics(x, z, 1.5);
+    return !intersectsArenaStatics(x, z, 1.8);
+  }
+
+  private cleanupPendingSpawn(pending: PendingSpawn): void {
+    this.scene.remove(pending.runeMesh);
+    this.scene.remove(pending.outerSeal);
+    this.scene.remove(pending.beamMesh);
+    pending.runeMat.dispose();
+    pending.outerSealMat.dispose();
+    pending.beamMat.dispose();
   }
 
   private cleanupEnemy(enemy: EnemyEntity): void {
@@ -710,6 +836,12 @@ export class EnemyManager {
       this.scene.remove(enemy.aimLine);
       (enemy.aimLine.material as THREE.Material).dispose();
     }
+    if (enemy.hpBarGroup) {
+      this.scene.remove(enemy.hpBarGroup);
+      if (enemy.hpBarFill) {
+        (enemy.hpBarFill.material as THREE.Material).dispose();
+      }
+    }
   }
 
   private removeEnemy(enemy: EnemyEntity): void {
@@ -718,6 +850,33 @@ export class EnemyManager {
       this.enemies.splice(idx, 1);
     }
     this.cleanupEnemy(enemy);
+  }
+
+  private spawnSandEruption(x: number, z: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 3 === 0 ? 0xffd28a : 0xe3be8d,
+        transparent: true,
+        opacity: 0.58,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(this.sandPuffGeo, mat);
+      mesh.position.set(x, 0.25, z);
+      this.scene.add(mesh);
+
+      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+      const speed = 1.6 + Math.random() * 2.8;
+      this.particles.push({
+        mesh,
+        vx: Math.cos(angle) * speed,
+        vy: 2.2 + Math.random() * 2.2,
+        vz: Math.sin(angle) * speed,
+        life: 0.52,
+        maxLife: 0.52,
+        gravity: 4.5,
+        expand: true,
+      });
+    }
   }
 
   private spawnDeathBurst(
@@ -746,6 +905,8 @@ export class EnemyManager {
         vz: Math.sin(angle) * speed,
         life: 0.4,
         maxLife: 0.4,
+        gravity: 14,
+        expand: false,
       });
     }
   }

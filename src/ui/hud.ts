@@ -34,6 +34,7 @@ export class HudController {
   private readonly timeLabel: HTMLElement;
   private readonly beaconBanner: HTMLElement;
   private readonly beaconArrow: HTMLElement;
+  private readonly gateWarningArrow: HTMLElement;
   private readonly activeUpgradesStrip: HTMLElement;
   private readonly waveToast: HTMLElement;
   private readonly popupLayer: HTMLElement;
@@ -76,6 +77,7 @@ export class HudController {
     this.timeLabel = this.requireEl('time-label');
     this.beaconBanner = this.requireEl('beacon-banner');
     this.beaconArrow = this.requireEl('beacon-arrow');
+    this.gateWarningArrow = this.requireEl('gate-warning-arrow');
     this.activeUpgradesStrip = this.requireEl('active-upgrades');
     this.waveToast = this.requireEl('wave-toast');
     this.popupLayer = this.requireEl('popup-layer');
@@ -277,12 +279,17 @@ export class HudController {
       } else {
         this.beaconBanner.textContent = `SUNSTONE BEACON • ${secs}s`;
       }
-      this.updateBeaconArrow(snapshot.beaconScreenPos);
+      this.updateEdgeArrow(this.beaconArrow, snapshot.beaconScreenPos);
     } else {
       this.beaconBanner.classList.add('hidden');
       this.beaconBanner.classList.remove('boosted');
       this.beaconArrow.classList.add('hidden');
     }
+
+    this.updateEdgeArrow(
+      this.gateWarningArrow,
+      snapshot.phase === 'playing' ? snapshot.gateWarningScreenPos : null,
+    );
   }
 
   public dispose(): void {
@@ -290,9 +297,12 @@ export class HudController {
     window.clearTimeout(this.toastTimeout);
   }
 
-  private updateBeaconArrow(screenPos: ScreenPoint | null): void {
+  private updateEdgeArrow(
+    arrowEl: HTMLElement,
+    screenPos: ScreenPoint | null,
+  ): void {
     if (!screenPos || screenPos.onScreen) {
-      this.beaconArrow.classList.add('hidden');
+      arrowEl.classList.add('hidden');
       return;
     }
 
@@ -318,10 +328,10 @@ export class HudController {
     const arrowX = cx + cos * scale;
     const arrowY = cy + sin * scale;
 
-    this.beaconArrow.style.left = `${Math.round(arrowX)}px`;
-    this.beaconArrow.style.top = `${Math.round(arrowY)}px`;
-    this.beaconArrow.style.transform = `translate(-50%, -50%) rotate(${angle + Math.PI / 2}rad)`;
-    this.beaconArrow.classList.remove('hidden');
+    arrowEl.style.left = `${Math.round(arrowX)}px`;
+    arrowEl.style.top = `${Math.round(arrowY)}px`;
+    arrowEl.style.transform = `translate(-50%, -50%) rotate(${angle + Math.PI / 2}rad)`;
+    arrowEl.classList.remove('hidden');
   }
 
   private renderBuildSummary(

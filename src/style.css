@@ -126,6 +126,38 @@ body,
   line-height: 1;
 }
 
+/* Subtle off-screen Rim Portal warning pulse */
+.gate-warning-arrow {
+  position: fixed;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(52, 22, 26, 0.82);
+  border: 1.5px solid #ff844d;
+  box-shadow: 0 0 14px rgba(255, 118, 66, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 13;
+  animation: portal-pulse 0.7s ease-in-out infinite alternate;
+}
+
+.gate-warning-tip {
+  font-size: 0.72rem;
+  color: #ff9c66;
+  line-height: 1;
+}
+
+@keyframes portal-pulse {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 0.98;
+  }
+}
+
 /* Floating one-thumb virtual joystick */
 #joystick-base {
   position: fixed;

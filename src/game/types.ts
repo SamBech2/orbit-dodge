@@ -118,6 +118,7 @@ export interface HudSnapshot {
   beaconTriggered: boolean;
   playerInBeacon: boolean;
   beaconScreenPos: ScreenPoint | null;
+  gateWarningScreenPos: ScreenPoint | null;
   muted: boolean;
   upgrades: UpgradeLevels;
 }

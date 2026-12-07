@@ -13,6 +13,12 @@ export function resolveArenaStaticCollisions(
   pos: Pos2D,
   entityRadius: number,
 ): void {
+  for (let pass = 0; pass < 2; pass++) {
+    resolveStaticPass(pos, entityRadius);
+  }
+}
+
+function resolveStaticPass(pos: Pos2D, entityRadius: number): void {
   // 1. Circular columns & archway posts
   for (const obs of ARENA_OBSTACLES) {
     const dx = pos.x - obs.x;
