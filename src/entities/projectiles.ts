@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { intersectsArenaStatics } from '../game/collision';
-import { ARENA_RADIUS, PALETTE } from '../game/constants';
+import { ARENA_RADIUS } from '../game/constants';
 import { getGlowSpriteTexture } from '../game/textures';
 
 export interface Projectile {
@@ -37,42 +37,42 @@ export class ProjectileManager {
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
-    this.shaftGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.82, 6);
-    this.tipGeo = new THREE.ConeGeometry(0.115, 0.3, 5);
-    this.fletchGeo = new THREE.ConeGeometry(0.1, 0.24, 4);
-    this.trailGeo = new THREE.ConeGeometry(0.13, 1.35, 6);
+    this.shaftGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.96, 6);
+    this.tipGeo = new THREE.ConeGeometry(0.11, 0.34, 5);
+    this.fletchGeo = new THREE.ConeGeometry(0.085, 0.22, 4);
+    this.trailGeo = new THREE.ConeGeometry(0.145, 1.95, 6);
 
     this.shaftMat = new THREE.MeshStandardMaterial({
-      color: 0xffeaad,
-      emissive: 0xe6a83a,
-      emissiveIntensity: 0.65,
-      roughness: 0.3,
+      color: 0xfff8dc,
+      emissive: 0xffd570,
+      emissiveIntensity: 1.15,
+      roughness: 0.2,
     });
     this.tipMat = new THREE.MeshStandardMaterial({
-      color: PALETTE.goldPickup,
-      emissive: 0xffb347,
-      emissiveIntensity: 0.9,
-      roughness: 0.25,
-      metalness: 0.3,
+      color: 0xfff6d4,
+      emissive: 0xffc652,
+      emissiveIntensity: 1.35,
+      roughness: 0.18,
+      metalness: 0.2,
     });
     this.fletchMat = new THREE.MeshStandardMaterial({
-      color: PALETTE.player,
-      emissive: PALETTE.player,
-      emissiveIntensity: 0.45,
-      roughness: 0.55,
+      color: 0xffd778,
+      emissive: 0xffa842,
+      emissiveIntensity: 0.95,
+      roughness: 0.35,
     });
     this.trailMat = new THREE.MeshBasicMaterial({
-      color: 0xffcf70,
+      color: 0xffdf82,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.65,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.glowMat = new THREE.SpriteMaterial({
       map: getGlowSpriteTexture(),
-      color: 0xffc65c,
+      color: 0xffda78,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.82,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });

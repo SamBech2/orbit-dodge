@@ -23,11 +23,7 @@ import type {
   UpgradeLevels,
   WeaponEvolutions,
 } from '../game/types';
-import {
-  buildDuneRangerRig,
-  loadHeroGlbModel,
-  type CharacterRig,
-} from './models';
+import { buildDuneRangerRig, type CharacterRig } from './models';
 
 export interface ShieldOrbPosition {
   x: number;
@@ -221,18 +217,6 @@ export class Player {
     scene.add(this.targetReticle);
 
     scene.add(this.group);
-
-    // Seamless async upgrade to bundled CC0 KayKit GLB
-    void this.tryLoadCustomGlb();
-  }
-
-  private async tryLoadCustomGlb(): Promise<void> {
-    const customRig = await loadHeroGlbModel();
-    if (!customRig) return;
-    this.characterPivot.remove(this.rig.root);
-    this.rig.dispose();
-    this.rig = customRig;
-    this.characterPivot.add(this.rig.root);
   }
 
   public reset(): void {

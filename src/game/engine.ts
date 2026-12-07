@@ -1,6 +1,5 @@
 import { SunstoneBeacon } from '../entities/beacon';
 import { EnemyManager } from '../entities/enemies';
-import { preloadAllHumanoidModels } from '../entities/glbCache';
 import {
   InteractableManager,
   type UrnBlastEvent,
@@ -67,9 +66,6 @@ export class GameEngine {
     joystickBase: HTMLElement,
     joystickKnob: HTMLElement,
   ) {
-    // Preload all bundled CC0 KayKit humanoid .glb templates immediately
-    void preloadAllHumanoidModels();
-
     this.arena = new ArenaScene(canvas);
     this.audio = new SoundEngine();
     this.input = new InputController(canvas, joystickBase, joystickKnob, () => {

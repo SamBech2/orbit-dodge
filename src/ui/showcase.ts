@@ -1,12 +1,7 @@
 import * as THREE from 'three';
 import {
-  loadGlbTemplate,
-  type HumanoidModelKey,
-} from '../entities/glbCache';
-import {
   buildDuneRangerRig,
   buildEnemyRig,
-  loadHeroGlbModel,
   type CharacterRig,
 } from '../entities/models';
 import { PALETTE, SHOWCASE_ROSTER } from '../game/constants';
@@ -172,54 +167,23 @@ export class CharacterShowcase {
   private loadRigFor(id: ShowcaseCharacterId): void {
     this.clearCurrentRig();
 
-    const rig =
-      id === 'hero' ? buildDuneRangerRig() : buildEnemyRig(id);
+    const rig = id === 'hero' ? buildDuneRangerRig() : buildEnemyRig(id);
     this.currentRig = rig;
     this.turntable.add(rig.root);
 
-    // Frame taller mini-boss slightly further back
+    // Frame taller sovereign colossus & sanctum sentinel cleanly inside stage
     if (id === 'warlord') {
-      this.camera.position.set(0, 3.05, 6.7);
-      this.camera.lookAt(0, 1.45, 0);
+      this.camera.position.set(0, 3.65, 8.2);
+      this.camera.lookAt(0, 2.0, 0);
     } else if (id === 'juggernaut') {
-      this.camera.position.set(0, 2.55, 5.7);
+      this.camera.position.set(0, 2.7, 6.0);
+      this.camera.lookAt(0, 1.25, 0);
+    } else if (id === 'acolyte') {
+      this.camera.position.set(0, 2.55, 5.6);
       this.camera.lookAt(0, 1.15, 0);
     } else {
-      this.camera.position.set(0, 2.25, 4.9);
-      this.camera.lookAt(0, 0.95, 0);
-    }
-
-    if (
-      id === 'hero' ||
-      id === 'raider' ||
-      id === 'juggernaut' ||
-      id === 'acolyte' ||
-      id === 'warlord'
-    ) {
-      const targetIdx = this.currentIndex;
-      const key: HumanoidModelKey = id;
-      void loadGlbTemplate(key).then((tpl) => {
-        if (!tpl || !this.isOpen || this.currentIndex !== targetIdx) return;
-        const upgraded =
-          id === 'hero' ? null : buildEnemyRig(id);
-        if (id === 'hero') {
-          void loadHeroGlbModel().then((heroRig) => {
-            if (!heroRig || !this.isOpen || this.currentIndex !== targetIdx) {
-              heroRig?.dispose();
-              return;
-            }
-            this.clearCurrentRig();
-            this.currentRig = heroRig;
-            this.turntable.add(heroRig.root);
-          });
-          return;
-        }
-        if (upgraded) {
-          this.clearCurrentRig();
-          this.currentRig = upgraded;
-          this.turntable.add(upgraded.root);
-        }
-      });
+      this.camera.position.set(0, 2.25, 5.1);
+      this.camera.lookAt(0, 1.0, 0);
     }
   }
 
