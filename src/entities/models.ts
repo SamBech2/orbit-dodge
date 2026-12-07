@@ -28,6 +28,10 @@ import {
 } from './rainforestModels';
 import { buildPirateShipRig, buildWaterworldEnemyRig } from './shipModels';
 import { buildFrostWardenRig, buildTundraEnemyRig } from './tundraModels';
+import {
+  buildAshenForgemasterRig,
+  buildVolcanicEnemyRig,
+} from './volcanicModels';
 
 export interface CharacterRig {
   root: THREE.Group;
@@ -1270,16 +1274,18 @@ export function buildEnemyRig(kind: EnemyKind): CharacterRig {
 
 export function buildHeroRigForBiome(biomeId: BiomeId): CharacterRig {
   switch (biomeId) {
+    case 'desert':
+      return buildDuneRangerRig();
     case 'tundra':
       return buildFrostWardenRig();
     case 'rainforest':
       return buildCanopyStalkerRig();
     case 'alpine':
       return buildGaleStriderRig();
+    case 'volcanic':
+      return buildAshenForgemasterRig();
     case 'waterworld':
       return buildPirateShipRig();
-    default:
-      return buildDuneRangerRig();
   }
 }
 
@@ -1288,15 +1294,17 @@ export function buildEnemyRigForBiome(
   kind: EnemyKind,
 ): CharacterRig {
   switch (biomeId) {
+    case 'desert':
+      return buildEnemyRig(kind);
     case 'tundra':
       return buildTundraEnemyRig(kind);
     case 'rainforest':
       return buildRainforestEnemyRig(kind);
     case 'alpine':
       return buildAlpineEnemyRig(kind);
+    case 'volcanic':
+      return buildVolcanicEnemyRig(kind);
     case 'waterworld':
       return buildWaterworldEnemyRig(kind);
-    default:
-      return buildEnemyRig(kind);
   }
 }

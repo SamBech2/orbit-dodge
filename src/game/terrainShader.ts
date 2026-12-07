@@ -773,4 +773,166 @@ export function createAlpineTerrainMaterial(): THREE.ShaderMaterial {
   });
 }
 
+/**
+ * Custom GLSL Volcanic Eruption Caldera Terrain Shader:
+ * - Charred volcanic basalt rock ripples & cooled pahoehoe lava folds in world space
+ * - Animated pulsing glowing molten-orange lava fissure veins cracking across the valley floor
+ * - Stratified dark-basalt steep caldera cliffs with fiery ember-lit undersides
+ * - Glossy volcanic obsidian glints & seamless smoky ember-dusk horizon fog
+ */
+export function createVolcanicTerrainMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(0.42, 0.36, -0.83).normalize() },
+      uBasaltLight: { value: new THREE.Color(0x3f3036) },
+      uBasaltShadow: { value: new THREE.Color(0x160f15) },
+      uCliffDark: { value: new THREE.Color(0x21171f) },
+      uCliffStrata: { value: new THREE.Color(0x523634) },
+      uLavaHot: { value: new THREE.Color(0xffd25e) },
+      uLavaGlow: { value: new THREE.Color(0xff521c) },
+      uFogColor: { value: new THREE.Color(0x5c241e) },
+      uFogNear: { value: 64.0 },
+      uFogFar: { value: 188.0 },
+      uTime: { value: 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying float vFogDepth;
+
+      void main() {
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPosition.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vec4 mvPos = viewMatrix * worldPosition;
+        vFogDepth = -mvPos.z;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      uniform vec3 uBasaltLight;
+      uniform vec3 uBasaltShadow;
+      uniform vec3 uCliffDark;
+      uniform vec3 uCliffStrata;
+      uniform vec3 uLavaHot;
+      uniform vec3 uLavaGlow;
+      uniform vec3 uFogColor;
+      uniform float uFogNear;
+      uniform float uFogFar;
+      uniform float uTime;
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying float vFogDepth;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(131.73, 417.29));
+        p += dot(p, p + 39.81);
+        return fract(p.x * p.y);
+      }
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+
+        // Separate volcanic caldera valley floor from steep stratified basalt cliffs
+        float slopeFactor = 1.0 - clamp(N.y, 0.0, 1.0);
+        float floorMask = 1.0 - smoothstep(0.18, 0.44, slopeFactor);
+
+        // Charred volcanic basalt rock ripples & ropey pahoehoe lava folds
+        float foldA =
+          vWorldPos.x * 0.92 + vWorldPos.z * 0.58 +
+          sin(vWorldPos.z * 0.16 + vWorldPos.x * 0.06) * 2.4;
+        float foldB =
+          vWorldPos.x * 0.52 - vWorldPos.z * 0.88 +
+          cos(vWorldPos.x * 0.15 - vWorldPos.z * 0.08) * 2.0;
+        float microPumice =
+          sin(vWorldPos.x * 2.65 - vWorldPos.z * 2.25) * 0.05;
+        float rockSlopeX = cos(foldA) * 0.115 + microPumice;
+        float rockSlopeZ = sin(foldB) * 0.10 - microPumice * 0.7;
+
+        // Sharp stratified columnar faceting on steep caldera cliff walls
+        float cliffFacet =
+          cos(vWorldPos.y * 2.45 + sin(vWorldPos.x * 0.09) * 1.5) * 0.105 * (1.0 - floorMask);
+
+        vec3 perturbedN = normalize(
+          N + vec3(
+            rockSlopeX * floorMask + cliffFacet,
+            0.0,
+            rockSlopeZ * floorMask
+          )
+        );
+
+        float ndl = dot(perturbedN, uSunDir);
+        float sunLit = smoothstep(-0.22, 0.68, ndl);
+
+        // Stratified dark-basalt steep caldera cliffs with ember-lit undersides
+        float strata =
+          sin(vWorldPos.y * 2.25 + sin(vWorldPos.x * 0.08 + vWorldPos.z * 0.07) * 1.7) * 0.5 + 0.5;
+        vec3 cliffRock = mix(uCliffDark, uCliffStrata, smoothstep(0.30, 0.78, strata));
+        cliffRock *= mix(0.64, 1.12, sunLit);
+
+        // Fiery molten under-glow bouncing off lower caldera cliff walls & steep overhangs
+        float underLit =
+          clamp(0.72 - N.y * 0.85, 0.0, 1.0) *
+          (1.0 - smoothstep(-2.0, 15.5, vWorldPos.y));
+        float bouncePulse =
+          0.80 + 0.20 * sin(uTime * 1.9 + vWorldPos.x * 0.08 - vWorldPos.z * 0.07);
+        vec3 emberUnderGlow = uLavaGlow * underLit * (1.0 - floorMask) * bouncePulse * 0.56;
+        vec3 cliffColor = cliffRock + emberUnderGlow;
+
+        // Charred volcanic valley floor with ash-toned ridges & deep obsidian troughs
+        float ashPatch =
+          sin(vWorldPos.x * 0.055 + vWorldPos.z * 0.048) *
+          cos(vWorldPos.x * 0.038 - vWorldPos.z * 0.064) * 0.5 + 0.5;
+        vec3 floorColor = mix(uBasaltShadow, uBasaltLight * (0.86 + ashPatch * 0.28), sunLit);
+
+        vec3 baseColor = mix(cliffColor, floorColor, floorMask);
+
+        // Animated pulsing glowing molten-orange lava fissure veins cracking across the valley floor
+        vec2 warp = vec2(
+          sin(vWorldPos.z * 0.085 + vWorldPos.x * 0.04) * 2.6,
+          cos(vWorldPos.x * 0.08 - vWorldPos.z * 0.045) * 2.6
+        );
+        vec2 fp = vWorldPos.xz * 0.135 + warp * 0.34;
+        float crackA = 1.0 - abs(sin(fp.x + sin(fp.y * 1.35) * 0.9));
+        float crackB = 1.0 - abs(sin(fp.y * 1.15 - cos(fp.x * 1.25) * 0.85));
+        float primaryVein = pow(max(crackA, 0.0001), 9.0);
+        float secondaryVein = pow(max(crackB, 0.0001), 12.0) * 0.72;
+        float rawCrack = clamp(primaryVein + secondaryVein, 0.0, 1.0);
+
+        float basinMagma = 1.0 - smoothstep(1.5, 16.0, vWorldPos.y);
+        float radialWave = sin(uTime * 2.3 - length(vWorldPos.xz) * 0.075 + sin(vWorldPos.x * 0.11) * 1.8);
+        float fissurePulse = 0.76 + 0.24 * radialWave;
+        float lavaMask = rawCrack * (floorMask * 0.86 + 0.14) * (0.32 + 0.68 * basinMagma);
+        float lavaIntensity = lavaMask * fissurePulse;
+
+        // Wide heat bloom halo around fissures + white-gold incandescent molten cores
+        float fissureHalo = pow(max(max(crackA, crackB), 0.0001), 3.2) * (0.22 + 0.55 * basinMagma) * floorMask;
+        vec3 lavaColor = mix(uLavaGlow, uLavaHot, smoothstep(0.32, 0.88, lavaIntensity));
+        baseColor += uLavaGlow * fissureHalo * 0.28 * fissurePulse;
+        baseColor = mix(baseColor, lavaColor * 1.35, clamp(lavaIntensity * 1.15, 0.0, 1.0));
+
+        // Glossy obsidian glass specular glints catching ember-dusk light
+        vec3 H = normalize(uSunDir + V);
+        float ndh = max(dot(perturbedN, H), 0.0001);
+        float obsidianSpec = pow(ndh, 32.0) * 0.22 * (1.0 - lavaIntensity);
+        float glassCell = hash21(floor(vWorldPos.xz * 2.4));
+        float glassGlint = step(0.86, glassCell) * pow(ndh, 46.0) * 0.65 * (1.0 - lavaIntensity);
+        baseColor += mix(uLavaGlow, uLavaHot, 0.55) * (obsidianSpec + glassGlint);
+
+        // Seamless smoky ember-dusk caldera horizon fog
+        float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth);
+        float emberHorizonAlign = pow(max(dot(-V, uSunDir), 0.0001), 2.8);
+        vec3 emberFog = mix(uFogColor, mix(uFogColor, uLavaGlow, 0.34), emberHorizonAlign * 0.48);
+        vec3 finalColor = mix(baseColor, emberFog, fogFactor);
+
+        gl_FragColor = vec4(finalColor, 1.0);
+      }
+    `,
+  });
+}
+
+
 

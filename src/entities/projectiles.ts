@@ -22,6 +22,7 @@ export interface Projectile {
   ricochetLeft: number;
   appliesVenom: boolean;
   chainLightningCount: number;
+  leavesLavaPool: boolean;
   spinMesh?: THREE.Object3D;
 }
 
@@ -34,6 +35,22 @@ interface ActiveLightningArc {
   secondaryMaterial: THREE.LineBasicMaterial;
   life: number;
   maxLife: number;
+}
+
+interface ActiveLavaPool {
+  group: THREE.Group;
+  outerMat: THREE.MeshBasicMaterial;
+  innerMat: THREE.MeshBasicMaterial;
+  ringMat: THREE.MeshBasicMaterial;
+  innerMesh: THREE.Mesh;
+  ringMesh: THREE.Mesh;
+  x: number;
+  z: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  phase: number;
 }
 
 export interface FireBiomeVolleyOptions {
@@ -52,6 +69,8 @@ export interface FireBiomeVolleyOptions {
 const LIGHTNING_ARC_DURATION = 0.18;
 const LIGHTNING_ARC_VERTICES = 6;
 const CHAKRAM_SPIN_SPEED = 16.5;
+const MAX_ACTIVE_LAVA_POOLS = 8;
+const LAVA_POOL_TICK_INTERVAL = 0.55;
 
 /**
  * Manages biome-specific hero projectiles using shared per-style geometries & materials:
@@ -59,6 +78,7 @@ const CHAKRAM_SPIN_SPEED = 16.5;
  *  - Tundra (`frostLances`): High-velocity crystalline Frost Lances & radial ice splinters
  *  - Rainforest (`ricochetChakrams`): Spinning emerald-gold Thorn Chakrams with Venom & ricochets
  *  - Alpine (`chainLightning`): Blazing sky-gold Storm Spears with 3D Chain Lightning arcs
+ *  - Volcanic (`magmaSplash`): Explosive molten Magma Orbs leaving scorching Lava Pools
  *  - Waterworld (`shipBroadsides`): Port/Starboard naval broadside cannonballs + Swivel Bow-Chaser
  */
 export class ProjectileManager {
@@ -66,6 +86,7 @@ export class ProjectileManager {
 
   private readonly scene: THREE.Scene;
   private readonly lightningArcs: ActiveLightningArc[] = [];
+  private readonly lavaPools: ActiveLavaPool[] = [];
 
   // Sun-Arrow shared geometries & materials (Desert)
   private readonly shaftGeo: THREE.CylinderGeometry;
@@ -133,6 +154,21 @@ export class ProjectileManager {
   private readonly stormEvolvedTrailMat: THREE.MeshBasicMaterial;
   private readonly stormGlowMat: THREE.SpriteMaterial;
   private readonly stormEvolvedGlowMat: THREE.SpriteMaterial;
+
+  // Magma Orb & Scorching Lava Pool shared geometries & materials (Volcanic)
+  private readonly magmaCoreGeo: THREE.DodecahedronGeometry;
+  private readonly magmaRingGeo: THREE.TorusGeometry;
+  private readonly magmaTrailGeo: THREE.ConeGeometry;
+  private readonly lavaPoolDiscGeo: THREE.CircleGeometry;
+  private readonly lavaPoolInnerGeo: THREE.CircleGeometry;
+  private readonly lavaPoolRingGeo: THREE.RingGeometry;
+  private readonly magmaCoreMat: THREE.MeshStandardMaterial;
+  private readonly magmaEvolvedCoreMat: THREE.MeshStandardMaterial;
+  private readonly magmaCrustMat: THREE.MeshStandardMaterial;
+  private readonly magmaTrailMat: THREE.MeshBasicMaterial;
+  private readonly magmaEvolvedTrailMat: THREE.MeshBasicMaterial;
+  private readonly magmaGlowMat: THREE.SpriteMaterial;
+  private readonly magmaEvolvedGlowMat: THREE.SpriteMaterial;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -419,6 +455,64 @@ export class ProjectileManager {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
+
+    // 6. Volcanic Magma Orbs & Scorching Lava Pools
+    this.magmaCoreGeo = new THREE.DodecahedronGeometry(0.29, 0);
+    this.magmaRingGeo = new THREE.TorusGeometry(0.31, 0.048, 6, 12);
+    this.magmaTrailGeo = new THREE.ConeGeometry(0.24, 1.85, 7);
+    this.lavaPoolDiscGeo = new THREE.CircleGeometry(1.0, 28);
+    this.lavaPoolInnerGeo = new THREE.CircleGeometry(0.62, 22);
+    this.lavaPoolRingGeo = new THREE.RingGeometry(0.84, 1.04, 32);
+
+    this.magmaCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xff922e,
+      emissive: 0xff4512,
+      emissiveIntensity: 1.45,
+      roughness: 0.22,
+    });
+    this.magmaEvolvedCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xffd269,
+      emissive: 0xff621a,
+      emissiveIntensity: 1.75,
+      roughness: 0.16,
+    });
+    this.magmaCrustMat = new THREE.MeshStandardMaterial({
+      color: 0x3b1e1c,
+      emissive: 0xb82e0a,
+      emissiveIntensity: 0.55,
+      roughness: 0.65,
+      metalness: 0.35,
+    });
+    this.magmaTrailMat = new THREE.MeshBasicMaterial({
+      color: 0xff6e24,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.magmaEvolvedTrailMat = new THREE.MeshBasicMaterial({
+      color: 0xffb845,
+      transparent: true,
+      opacity: 0.84,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.magmaGlowMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xff7b2e,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.magmaEvolvedGlowMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xffc652,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
   }
 
   public reset(): void {
@@ -436,6 +530,10 @@ export class ProjectileManager {
       arc.secondaryMaterial.dispose();
     }
     this.lightningArcs.length = 0;
+
+    for (let i = this.lavaPools.length - 1; i >= 0; i--) {
+      this.disposeLavaPoolAt(i);
+    }
   }
 
   /**
@@ -467,6 +565,17 @@ export class ProjectileManager {
         return;
       case 'chainLightning':
         this.fireChainLightningVolley(
+          opts.originX,
+          opts.originZ,
+          opts.targetX,
+          opts.targetZ,
+          opts.count,
+          opts.pierceCount,
+          opts.evolved,
+        );
+        return;
+      case 'magmaSplash':
+        this.fireMagmaSplashVolley(
           opts.originX,
           opts.originZ,
           opts.targetX,
@@ -581,6 +690,7 @@ export class ProjectileManager {
         ricochetLeft: 0,
         appliesVenom: false,
         chainLightningCount: 0,
+        leavesLavaPool: false,
       });
     }
   }
@@ -636,6 +746,7 @@ export class ProjectileManager {
         ricochetLeft: 0,
         appliesVenom: false,
         chainLightningCount: 0,
+        leavesLavaPool: false,
       });
     }
   }
@@ -723,6 +834,7 @@ export class ProjectileManager {
         ricochetLeft: 0,
         appliesVenom: false,
         chainLightningCount: 0,
+        leavesLavaPool: false,
       });
     }
   }
@@ -871,6 +983,7 @@ export class ProjectileManager {
       ricochetLeft: 0,
       appliesVenom: false,
       chainLightningCount: 0,
+      leavesLavaPool: false,
     });
   }
 
@@ -982,6 +1095,7 @@ export class ProjectileManager {
         ricochetLeft,
         appliesVenom: true,
         chainLightningCount: 0,
+        leavesLavaPool: false,
         spinMesh: spinGroup,
       });
     }
@@ -1083,8 +1197,236 @@ export class ProjectileManager {
         ricochetLeft: 0,
         appliesVenom: false,
         chainLightningCount,
+        leavesLavaPool: false,
       });
     }
+  }
+
+  /**
+   * Fires glowing molten Magma Orbs (Volcanic Eruption) with explosive splash & scorching Lava Pools.
+   * Supernova Barrage evolution adds +2 huge molten splash orbs in a wide arc.
+   */
+  private fireMagmaSplashVolley(
+    originX: number,
+    originZ: number,
+    targetX: number,
+    targetZ: number,
+    count: number,
+    pierceCount: number,
+    evolved: boolean,
+  ): void {
+    const baseAngle = Math.atan2(targetZ - originZ, targetX - originX);
+    const totalCount = evolved ? count + 2 : count;
+    const spreadStep = evolved ? 0.22 : 0.15;
+    const speed = evolved ? 20.5 : 18.5;
+
+    for (let i = 0; i < totalCount; i++) {
+      const offset = (i - (totalCount - 1) / 2) * spreadStep;
+      const angle = baseAngle + offset;
+      const vx = Math.cos(angle) * speed;
+      const vz = Math.sin(angle) * speed;
+
+      const group = new THREE.Group();
+      const spinGroup = new THREE.Group();
+      const scale = evolved ? 1.24 : 1.0;
+
+      const core = new THREE.Mesh(
+        this.magmaCoreGeo,
+        evolved ? this.magmaEvolvedCoreMat : this.magmaCoreMat,
+      );
+      core.scale.setScalar(scale);
+      spinGroup.add(core);
+
+      const crustRing = new THREE.Mesh(this.magmaRingGeo, this.magmaCrustMat);
+      crustRing.rotation.x = Math.PI * 0.36;
+      crustRing.rotation.z = 0.4;
+      crustRing.scale.setScalar(scale);
+      spinGroup.add(crustRing);
+
+      group.add(spinGroup);
+
+      const trail = new THREE.Mesh(
+        this.magmaTrailGeo,
+        evolved ? this.magmaEvolvedTrailMat : this.magmaTrailMat,
+      );
+      trail.rotation.x = -Math.PI / 2;
+      trail.position.z = -0.95 * scale;
+      if (evolved) {
+        trail.scale.set(1.32, 1.35, 1.32);
+      }
+      group.add(trail);
+
+      const glow = new THREE.Sprite(
+        evolved ? this.magmaEvolvedGlowMat : this.magmaGlowMat,
+      );
+      glow.position.z = 0.08;
+      const glowScale = evolved ? 1.95 : 1.48;
+      glow.scale.set(glowScale, glowScale, 1);
+      group.add(glow);
+
+      group.position.set(originX, 0.94, originZ);
+      group.rotation.y = Math.atan2(vx, vz);
+      this.scene.add(group);
+
+      this.projectiles.push({
+        group,
+        x: originX,
+        z: originZ,
+        vx,
+        vz,
+        radius: evolved ? 0.39 : 0.33,
+        damage: evolved ? 2 : 1,
+        life: 1.75,
+        pierceLeft: pierceCount,
+        hitEnemyIds: new Set<number>(),
+        style: 'magmaSplash',
+        splashRadius: evolved ? 3.5 : 2.7,
+        appliesChill: false,
+        shatterOnKill: false,
+        ricochetLeft: 0,
+        appliesVenom: false,
+        chainLightningCount: 0,
+        leavesLavaPool: true,
+        spinMesh: spinGroup,
+      });
+    }
+  }
+
+  /**
+   * Spawns a lingering scorching Lava Pool on the arena floor (capped at 8 active pools,
+   * evicting the oldest when full). Reuses shared geometries; disposes per-pool materials cleanly.
+   */
+  public spawnLavaPool(
+    x: number,
+    z: number,
+    radius = 2.4,
+    duration = 2.6,
+  ): void {
+    while (this.lavaPools.length >= MAX_ACTIVE_LAVA_POOLS) {
+      this.disposeLavaPoolAt(0);
+    }
+
+    const group = new THREE.Group();
+
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xd93814,
+      transparent: true,
+      opacity: 0.62,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const outerMesh = new THREE.Mesh(this.lavaPoolDiscGeo, outerMat);
+    outerMesh.rotation.x = -Math.PI / 2;
+    outerMesh.scale.setScalar(radius);
+    group.add(outerMesh);
+
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xff9a2e,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const innerMesh = new THREE.Mesh(this.lavaPoolInnerGeo, innerMat);
+    innerMesh.rotation.x = -Math.PI / 2;
+    innerMesh.position.y = 0.01;
+    innerMesh.scale.setScalar(radius);
+    group.add(innerMesh);
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xffcc54,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ringMesh = new THREE.Mesh(this.lavaPoolRingGeo, ringMat);
+    ringMesh.rotation.x = -Math.PI / 2;
+    ringMesh.position.y = 0.018;
+    ringMesh.scale.setScalar(radius);
+    group.add(ringMesh);
+
+    const yOffset = 0.045 + (this.lavaPools.length % 4) * 0.004;
+    group.position.set(x, yOffset, z);
+    this.scene.add(group);
+
+    this.lavaPools.push({
+      group,
+      outerMat,
+      innerMat,
+      ringMat,
+      innerMesh,
+      ringMesh,
+      x,
+      z,
+      radius,
+      life: duration,
+      maxLife: duration,
+      tickTimer: 0.45,
+      phase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  /**
+   * Updates all active scorching Lava Pools, fading and disposing expired pools cleanly,
+   * and firing `onScorchTick` every 0.55s for enemies standing inside an active pool.
+   */
+  public updateLavaPools(
+    dt: number,
+    enemies: Array<{ id: number; x: number; z: number; radius: number }>,
+    onScorchTick: (enemyId: number, x: number, z: number) => void,
+  ): void {
+    const pendingTicks: Array<{ id: number; x: number; z: number }> = [];
+
+    for (let i = this.lavaPools.length - 1; i >= 0; i--) {
+      const pool = this.lavaPools[i];
+      pool.life -= dt;
+      if (pool.life <= 0) {
+        this.disposeLavaPoolAt(i);
+        continue;
+      }
+
+      pool.phase += dt;
+      const fade = Math.min(1, pool.life / 0.5);
+      const pulse = 1 + Math.sin(pool.phase * 6.5) * 0.06;
+      pool.outerMat.opacity = 0.62 * fade;
+      pool.innerMat.opacity = (0.64 + Math.sin(pool.phase * 8.0) * 0.14) * fade;
+      pool.ringMat.opacity = (0.68 + Math.cos(pool.phase * 5.2) * 0.16) * fade;
+      pool.innerMesh.scale.setScalar(pool.radius * pulse);
+      pool.ringMesh.scale.setScalar(
+        pool.radius * (0.98 + Math.sin(pool.phase * 4.5) * 0.04),
+      );
+      pool.ringMesh.rotation.z += dt * 0.85;
+
+      pool.tickTimer -= dt;
+      if (pool.tickTimer <= 0) {
+        pool.tickTimer = LAVA_POOL_TICK_INTERVAL;
+        for (const e of enemies) {
+          const dx = e.x - pool.x;
+          const dz = e.z - pool.z;
+          const hitDist = pool.radius + e.radius;
+          if (dx * dx + dz * dz <= hitDist * hitDist) {
+            pendingTicks.push({ id: e.id, x: e.x, z: e.z });
+          }
+        }
+      }
+    }
+
+    for (const tick of pendingTicks) {
+      onScorchTick(tick.id, tick.x, tick.z);
+    }
+  }
+
+  private disposeLavaPoolAt(index: number): void {
+    const pool = this.lavaPools[index];
+    if (!pool) return;
+    this.scene.remove(pool.group);
+    pool.outerMat.dispose();
+    pool.innerMat.dispose();
+    pool.ringMat.dispose();
+    this.lavaPools.splice(index, 1);
   }
 
   /**

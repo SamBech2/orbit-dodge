@@ -49,6 +49,11 @@ export interface ZephyrDeflectPulse {
   pushForce: number;
 }
 
+export interface CinderAuraPulse {
+  radius: number;
+  damage: number;
+}
+
 export interface AegisState {
   visible: boolean;
   ready: boolean;
@@ -64,7 +69,7 @@ export interface AegisAbsorbResult {
 export interface NovaPulseResult {
   radius: number;
   damage: number;
-  kind: 'sun' | 'frost' | 'naval' | 'venom' | 'lightning';
+  kind: 'sun' | 'frost' | 'naval' | 'venom' | 'lightning' | 'magma';
 }
 
 interface ActiveDustPuff {
@@ -134,7 +139,7 @@ export class Player {
   private readonly targetReticle: THREE.Mesh;
   private readonly targetReticleMat: THREE.MeshBasicMaterial;
 
-  // Desert / Rainforest / Alpine: Orbiting Shield Orbs / Bramble Vines / Zephyr Cyclone Rings
+  // Desert / Rainforest / Alpine / Volcanic: Orbiting Shields / Vines / Cyclone / Obsidian Bulwark
   private readonly shieldGroup = new THREE.Group();
   private readonly shieldOrbs: THREE.Object3D[] = [];
   private readonly shieldGeo: THREE.OctahedronGeometry;
@@ -163,6 +168,20 @@ export class Player {
   private readonly zephyrBandMat: THREE.MeshBasicMaterial;
   private readonly zephyrPulseRing: THREE.Mesh;
   private readonly zephyrPulseMat: THREE.MeshBasicMaterial;
+
+  // Volcanic: Obsidian Bulwark plates + continuous Scorching Cinder Aura
+  private readonly obsidianPlateGeo: THREE.BoxGeometry;
+  private readonly obsidianTrimGeo: THREE.OctahedronGeometry;
+  private readonly obsidianMat: THREE.MeshStandardMaterial;
+  private readonly cinderEmberMat: THREE.MeshStandardMaterial;
+  private readonly cinderGlowMat: THREE.SpriteMaterial;
+  private readonly cinderAuraGroup = new THREE.Group();
+  private readonly cinderAuraDisc: THREE.Mesh;
+  private readonly cinderAuraDiscMat: THREE.MeshBasicMaterial;
+  private readonly cinderAuraRing: THREE.Mesh;
+  private readonly cinderAuraRingMat: THREE.MeshBasicMaterial;
+  private readonly cinderPulseRing: THREE.Mesh;
+  private readonly cinderPulseMat: THREE.MeshBasicMaterial;
 
   // Tundra: Permafrost Aegis faceted crystal dome
   private readonly frostDomeGroup = new THREE.Group();
@@ -231,6 +250,11 @@ export class Player {
   private zephyrDeflectCooldown = 2.4;
   private zephyrPulseTimer = 0;
   private zephyrPulseRadius = 4.6;
+
+  // Continuous Scorching Cinder Aura (Volcanic Eruption)
+  private cinderAuraTimer = 0.65;
+  private cinderPulseTimer = 0;
+  private cinderPulseRadius = 3.5;
 
   // Radial Nova pulse
   private novaCooldown = 2.5;
@@ -420,6 +444,86 @@ export class Player {
     this.zephyrPulseRing.position.y = 0.11;
     this.zephyrPulseRing.visible = false;
     scene.add(this.zephyrPulseRing);
+
+    // Volcanic: Obsidian Bulwark shared geometries & materials
+    this.obsidianPlateGeo = new THREE.BoxGeometry(0.46, 0.36, 0.14);
+    this.obsidianTrimGeo = new THREE.OctahedronGeometry(0.22, 0);
+    this.obsidianMat = new THREE.MeshStandardMaterial({
+      color: 0x261a20,
+      emissive: 0x8f2408,
+      emissiveIntensity: 0.42,
+      roughness: 0.42,
+      metalness: 0.52,
+    });
+    this.cinderEmberMat = new THREE.MeshStandardMaterial({
+      color: 0xffb347,
+      emissive: 0xff5a1f,
+      emissiveIntensity: 1.05,
+      roughness: 0.2,
+      metalness: 0.35,
+    });
+    this.cinderGlowMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: 0xff6b2b,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    // Volcanic: Continuous glowing Scorching Cinder Aura around player
+    this.cinderAuraDiscMat = new THREE.MeshBasicMaterial({
+      map: getRuneCircleTexture(),
+      color: 0xff6229,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.cinderAuraDisc = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.0, 2.0),
+      this.cinderAuraDiscMat,
+    );
+    this.cinderAuraDisc.rotation.x = -Math.PI / 2;
+    this.cinderAuraDisc.position.y = 0.055;
+
+    this.cinderAuraRingMat = new THREE.MeshBasicMaterial({
+      color: 0xff9a3d,
+      transparent: true,
+      opacity: 0.54,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.cinderAuraRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.9, 1.0, 48),
+      this.cinderAuraRingMat,
+    );
+    this.cinderAuraRing.rotation.x = -Math.PI / 2;
+    this.cinderAuraRing.position.y = 0.065;
+
+    this.cinderAuraGroup.add(this.cinderAuraDisc, this.cinderAuraRing);
+    this.cinderAuraGroup.visible = false;
+    this.group.add(this.cinderAuraGroup);
+
+    // Volcanic: Expanding Cinder Aura pulse ring
+    this.cinderPulseMat = new THREE.MeshBasicMaterial({
+      color: 0xff7b33,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.cinderPulseRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.76, 1.0, 48),
+      this.cinderPulseMat,
+    );
+    this.cinderPulseRing.rotation.x = -Math.PI / 2;
+    this.cinderPulseRing.position.y = 0.1;
+    this.cinderPulseRing.visible = false;
+    scene.add(this.cinderPulseRing);
 
     // Permafrost Aegis faceted crystal dome (Tundra)
     const domeGeo = new THREE.IcosahedronGeometry(1.12, 1);
@@ -617,6 +721,9 @@ export class Player {
     } else if (config.defenseStyle === 'zephyrDeflect') {
       this.novaRingMat.color.setHex(0x7ae2ff);
       this.muzzleFlashMat.color.setHex(0xfff0b5);
+    } else if (config.defenseStyle === 'cinderAura') {
+      this.novaRingMat.color.setHex(0xff6b3d);
+      this.muzzleFlashMat.color.setHex(0xffb563);
     } else {
       this.novaRingMat.color.setHex(PALETTE.goldPickup);
       this.muzzleFlashMat.color.setHex(0xffe9b5);
@@ -633,17 +740,21 @@ export class Player {
     this.clearDustPuffs();
     this.clearWhirlpoolMines();
 
-    // Configure defense visuals & reset Aegis / Zephyr state ready
+    // Configure defense visuals & reset Aegis / Zephyr / Cinder state ready
     this.aegisReady = true;
     this.aegisTimer = 0;
     this.mineDropCooldown = 1.6;
     this.zephyrDeflectCooldown = 2.4;
     this.zephyrPulseTimer = 0;
     this.zephyrPulseRing.visible = false;
+    this.cinderAuraTimer = 0.65;
+    this.cinderPulseTimer = 0;
+    this.cinderPulseRing.visible = false;
     this.shieldGroup.visible = this.usesOrbitingShields();
     this.frostDomeGroup.visible = config.defenseStyle === 'frostAegis';
     this.hullShieldGroup.visible = config.defenseStyle === 'whirlpoolMines';
     this.zephyrAuraGroup.visible = config.defenseStyle === 'zephyrDeflect';
+    this.cinderAuraGroup.visible = config.defenseStyle === 'cinderAura';
     this.syncShieldOrbs();
     this.updateDefenseVisuals(0);
   }
@@ -673,6 +784,8 @@ export class Player {
     this.aegisShatterRing.visible = false;
     this.zephyrPulseTimer = 0;
     this.zephyrPulseRing.visible = false;
+    this.cinderPulseTimer = 0;
+    this.cinderPulseRing.visible = false;
     this.targetReticle.visible = false;
     this.characterPivot.visible = true;
     this.characterPivot.rotation.set(0, 0, 0);
@@ -710,6 +823,9 @@ export class Player {
     this.zephyrDeflectCooldown = 2.4;
     this.zephyrPulseTimer = 0;
     this.zephyrPulseRing.visible = false;
+    this.cinderAuraTimer = 0.65;
+    this.cinderPulseTimer = 0;
+    this.cinderPulseRing.visible = false;
     this.novaCooldown = 2.5;
     this.novaAnimTimer = 0;
     this.novaRing.visible = false;
@@ -911,7 +1027,8 @@ export class Player {
     return (
       style === 'orbitShield' ||
       style === 'thornVines' ||
-      style === 'zephyrDeflect'
+      style === 'zephyrDeflect' ||
+      style === 'cinderAura'
     );
   }
 
@@ -930,12 +1047,29 @@ export class Player {
     this.zephyrPulseRing.visible = true;
   }
 
+  private getCinderAuraRadius(): number {
+    return (
+      3.5 +
+      this.upgrades.orbitShield * 0.45 +
+      (this.hasBlazingChakrams() ? 0.9 : 0)
+    );
+  }
+
+  private triggerCinderPulseVisual(radius: number): void {
+    this.cinderPulseRadius = radius;
+    this.cinderPulseTimer = 0.36;
+    this.cinderPulseRing.position.set(this.position.x, 0.1, this.position.z);
+    this.cinderPulseRing.scale.setScalar(0.6);
+    this.cinderPulseRing.visible = true;
+  }
+
   /**
    * Periodic radial Nova pulse adapted to the active biome defense style:
    * - Desert: Sunstone Nova (`kind: 'sun'`)
    * - Tundra: Glacial Ring (`kind: 'frost'`, also fires a free slow pulse every 6.5s once orbitShield >= 1)
    * - Rainforest: Spore Burst (`kind: 'venom'`)
    * - Alpine: Cyclone Pulse (`kind: 'lightning'`)
+   * - Volcanic: Caldera Nova (`kind: 'magma'`)
    * - Waterworld: Tidal Surge (`kind: 'naval'`)
    */
   public updateNovaReady(dt: number): NovaPulseResult | null {
@@ -952,6 +1086,9 @@ export class Player {
         break;
       case 'zephyrDeflect':
         kind = 'lightning';
+        break;
+      case 'cinderAura':
+        kind = 'magma';
         break;
       default:
         kind = 'sun';
@@ -1012,6 +1149,28 @@ export class Player {
       9.5 + this.upgrades.orbitShield * 1.6 + (evolved ? 2.5 : 0);
     this.triggerZephyrPulseVisual(radius);
     return { radius, pushForce };
+  }
+
+  /**
+   * Volcanic Eruption Defense: continuous pulsing Scorching Cinder Aura around
+   * the hero every 0.95s, scorching nearby enemies and scaling in radius & damage
+   * with Obsidian Bulwark ranks and Inferno Crown evolution.
+   */
+  public updateCinderAura(dt: number): CinderAuraPulse | null {
+    if (this.biomeConfig.defenseStyle !== 'cinderAura') {
+      return null;
+    }
+
+    this.cinderAuraTimer -= dt;
+    if (this.cinderAuraTimer > 0) {
+      return null;
+    }
+
+    this.cinderAuraTimer = 0.95;
+    const radius = this.getCinderAuraRadius();
+    const damage = this.hasBlazingChakrams() ? 2 : 1;
+    this.triggerCinderPulseVisual(radius);
+    return { radius, damage };
   }
 
   /**
@@ -1358,6 +1517,19 @@ export class Player {
       }
     }
 
+    // Volcanic Scorching Cinder Aura ember pulse ring expansion
+    if (this.cinderPulseTimer > 0) {
+      this.cinderPulseTimer = Math.max(0, this.cinderPulseTimer - dt);
+      const progress = 1 - this.cinderPulseTimer / 0.36;
+      const currentR = 0.6 + progress * this.cinderPulseRadius;
+      this.cinderPulseRing.scale.setScalar(currentR);
+      this.cinderPulseRing.rotation.z -= dt * 3.2;
+      this.cinderPulseMat.opacity = (1 - progress) * 0.78;
+      if (this.cinderPulseTimer <= 0) {
+        this.cinderPulseRing.visible = false;
+      }
+    }
+
     // Hit flash & invulnerability blink
     if (this.hitFlashTimer > 0) {
       this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
@@ -1380,7 +1552,7 @@ export class Player {
     // Update active biome defense visuals
     this.updateDefenseVisuals(dt);
 
-    // Biome-tailored locomotion trail particles (sand dust / frost puffs / sea-foam wake)
+    // Biome-tailored locomotion trail particles (sand dust / frost puffs / sea-foam wake / volcanic sparks)
     this.updateLocomotionPuffs(actualSpeed, dt);
   }
 
@@ -1420,6 +1592,7 @@ export class Player {
     this.scene.remove(this.novaRing);
     this.scene.remove(this.aegisShatterRing);
     this.scene.remove(this.zephyrPulseRing);
+    this.scene.remove(this.cinderPulseRing);
     this.scene.remove(this.targetReticle);
 
     this.muzzleFlash.geometry.dispose();
@@ -1454,6 +1627,18 @@ export class Player {
     this.zephyrBandMat.dispose();
     this.zephyrPulseRing.geometry.dispose();
     this.zephyrPulseMat.dispose();
+
+    this.obsidianPlateGeo.dispose();
+    this.obsidianTrimGeo.dispose();
+    this.obsidianMat.dispose();
+    this.cinderEmberMat.dispose();
+    this.cinderGlowMat.dispose();
+    this.cinderAuraDisc.geometry.dispose();
+    this.cinderAuraDiscMat.dispose();
+    this.cinderAuraRing.geometry.dispose();
+    this.cinderAuraRingMat.dispose();
+    this.cinderPulseRing.geometry.dispose();
+    this.cinderPulseMat.dispose();
 
     this.frostDomeMesh.geometry.dispose();
     this.frostDomeMat.dispose();
@@ -1496,7 +1681,12 @@ export class Player {
       this.shieldAngle += dt * orbitSpeed;
       this.shieldGroup.rotation.y = this.shieldAngle - this.facingAngle;
       for (const orb of this.shieldOrbs) {
-        if (evolved || style === 'thornVines' || style === 'zephyrDeflect') {
+        if (
+          evolved ||
+          style === 'thornVines' ||
+          style === 'zephyrDeflect' ||
+          style === 'cinderAura'
+        ) {
           orb.rotation.y += dt * (evolved ? 9.5 : 5.2);
           if (style === 'zephyrDeflect') {
             orb.rotation.z = Math.sin(this.defenseAnimPhase * 1.6) * 0.24;
@@ -1521,6 +1711,19 @@ export class Player {
         this.zephyrAuraMat.opacity = 0.22 + charge * 0.34;
         this.zephyrBandMesh.rotation.z -= dt * (2.2 + charge * 1.8);
         this.zephyrBandMat.opacity = 0.26 + charge * 0.32;
+      } else if (style === 'cinderAura') {
+        const auraR = this.getCinderAuraRadius();
+        const pulse = 1 + Math.sin(this.defenseAnimPhase * 2.8) * 0.045;
+        this.cinderAuraDisc.scale.setScalar(auraR * pulse);
+        this.cinderAuraDisc.rotation.z -= dt * 1.45;
+        this.cinderAuraDiscMat.opacity =
+          (evolved ? 0.42 : 0.28) +
+          Math.sin(this.defenseAnimPhase * 3.1) * 0.08;
+        this.cinderAuraRing.scale.setScalar(auraR * (0.98 + pulse * 0.02));
+        this.cinderAuraRing.rotation.z += dt * 1.9;
+        this.cinderAuraRingMat.opacity =
+          (evolved ? 0.68 : 0.48) +
+          Math.cos(this.defenseAnimPhase * 2.6) * 0.1;
       }
       return;
     }
@@ -1652,11 +1855,15 @@ export class Player {
                 ? 0x9ce8ff
                 : this.biomeConfig.id === 'rainforest'
                   ? 0x7eff9e
-                  : 0x8ef2cf;
+                  : this.biomeConfig.id === 'volcanic'
+                    ? 0xffc864
+                    : 0x8ef2cf;
           } else if (this.biomeConfig.id === 'rainforest') {
             dustColor = Math.random() > 0.42 ? 0x62d884 : 0xd8c46a;
           } else if (this.biomeConfig.id === 'alpine') {
             dustColor = Math.random() > 0.45 ? 0xeef6ff : 0x9ad4ff;
+          } else if (this.biomeConfig.id === 'volcanic') {
+            dustColor = Math.random() > 0.38 ? 0xff7b33 : 0x5c4743;
           } else {
             dustColor = 0xf4d2a0;
           }
@@ -1857,6 +2064,39 @@ export class Player {
       halo.scale.setScalar(evolved ? 1.65 : 1.22);
       zephyrGroup.add(halo);
       return zephyrGroup;
+    }
+
+    if (style === 'cinderAura') {
+      const cinderGroup = new THREE.Group();
+      if (evolved) {
+        const ring = new THREE.Mesh(this.chakramGeo, this.cinderEmberMat);
+        ring.rotation.x = Math.PI / 2;
+        ring.castShadow = true;
+        cinderGroup.add(ring);
+
+        const plateA = new THREE.Mesh(this.obsidianPlateGeo, this.obsidianMat);
+        plateA.castShadow = true;
+        const plateB = new THREE.Mesh(this.obsidianPlateGeo, this.obsidianMat);
+        plateB.rotation.y = Math.PI / 2;
+        plateB.castShadow = true;
+        const core = new THREE.Mesh(this.shieldGeo, this.cinderEmberMat);
+        core.scale.setScalar(0.52);
+        cinderGroup.add(plateA, plateB, core);
+      } else {
+        const plate = new THREE.Mesh(this.obsidianPlateGeo, this.obsidianMat);
+        plate.castShadow = true;
+        const emberCore = new THREE.Mesh(
+          this.obsidianTrimGeo,
+          this.cinderEmberMat,
+        );
+        emberCore.scale.setScalar(0.68);
+        cinderGroup.add(plate, emberCore);
+      }
+
+      const halo = new THREE.Sprite(this.cinderGlowMat);
+      halo.scale.setScalar(evolved ? 1.7 : 1.24);
+      cinderGroup.add(halo);
+      return cinderGroup;
     }
 
     if (evolved) {
