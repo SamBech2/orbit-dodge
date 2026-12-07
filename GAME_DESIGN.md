@@ -2,42 +2,42 @@
 
 ## 1. Overview
 - **Title:** Sunstone Arena
-- **Genre:** Top-down 3D Fantasy / Medieval / Desert survival arena
-- **Target Stack:** Vite + TypeScript (vanilla-ts) + Three.js (`GLTFLoader` + `DRACOLoader` + procedural articulated rigs + offscreen Canvas procedural textures)
+- **Genre:** Top-down 3D Golden Hour Fantasy / Medieval / Desert survival arena
+- **Target Stack:** Vite + TypeScript (vanilla-ts) + Three.js (`GLTFLoader` + `DRACOLoader`, sculpted `LatheGeometry` / `TubeGeometry` / `ExtrudeGeometry` character rigs, procedural canvas material & detail textures)
 
-## 2. Visual Direction & Expanded Desert Arena
-Warm, sun-drenched desert ruins blending a clean pastel palette with tactile procedural sandstone flagstones, wind-rippled dunes, and weathered stone bump/roughness variation:
+## 2. Visual Direction & Grand Desert Valley (`radius = 48`)
+Golden Hour Desert Fantasy (*Journey* / *Monument Valley* mood) with a painted sunset sky dome, giant low glowing desert sun, twilight-indigo rim contrast, and warm golden atmospheric depth:
 
-- **Expanded Playable Arena (`radius = 34`):**
-  - **Sunken Central Sun-Dial Plaza:** Golden inlaid compass medallion surrounded by flickering bronze torch braziers.
-  - **4 Broken Sandstone Archways:** Overhead cracked stone lintels with twin cover columns that block projectiles and frame clear running lanes.
-  - **4 Crumbling Low Temple Walls:** Oriented stone ruins with rubble creating rich tactical kiting routes and cover against ranged sorcerers.
-  - **Shallow Oasis Sanctuary:** Shimmering turquoise-mint oasis pool framed by swaying desert date palms (gently slows wading for both player and enemies).
-  - **8 Rim Spawn Gates:** Pulsing crystal gates around the arena perimeter combined with telegraphed mid-arena ambush rings (never spawning inside the safe radius around the player).
-- **Surrounding Desert Vista:** Sculpted rolling desert dunes, weathered obelisks, floating golden dust motes, and a distant desert citadel silhouette fading into warm golden horizon haze.
+- **Grand Playable Arena (`radius = 48`, 100% solid watertight colliders):**
+  - **Sunken Central Sun-Dial Plaza:** Golden inlaid compass medallion ringed by flickering bronze torch braziers.
+  - **4 Grand Broken Sandstone Archways:** Tall cracked overhead lintels with fluttering crimson-and-gold tapestries and watertight plinth colliders.
+  - **6 Crumbling Low Temple Walls:** Carved golden sun-hieroglyph relief bands with rubble strictly bounded inside solid oriented wall colliders.
+  - **Oasis Sanctuary:** Shimmering turquoise pool with shoreline foam, river stones, reeds, glowing golden sun-lotus blooms, and 3 swaying date palms with solid trunk colliders.
+  - **8 Grand Rim Portal Archways:** Sandstone portal shrines with carved obelisk pillars, twin mini-braziers, swirling glowing arcane vortex discs, and surging runic ground pads.
+- **Exterior Desert Canyon Valley & Horizon:**
+  - Stepped sandstone canyon / plateau cliff walls & weathered multi-arch desert aqueducts framing the outer dunes.
+  - Perimeter foothill oasis palms, dry desert scrub bushes, and sandstone boulders along the arena cliff base.
+  - Layered mountain mesas, towering golden-capped pyramids flanking the northern Desert Citadel, and desert hawks circling high overhead.
 
-## 3. Characters & `.glb` Hero Pipeline
+## 3. Sculpted Characters & `.glb` Hero Pipeline
+All characters use smooth sculpted anatomy (`LatheGeometry`, `TubeGeometry`, `ExtrudeGeometry`) and painted procedural canvas detail textures (gold embroidery, riveted bronze, chitin stripes, cobra scales, pharaoh nemes stripes):
+
 - **Playable Hero — Dune Ranger:**
-  - Hooded desert archer in coral-crimson shawl, cream tunic, leather quiver, and recurve **Sun-Bow** firing glowing golden **Sun-Arrows**.
-  - Wired with `GLTFLoader` + `DRACOLoader`: dropping a custom model at `public/assets/models/desert-warrior.glb` automatically replaces the procedural hero and hooks up `Idle`, `Run`, and `Attack` animation clips.
-- **7 Fantasy / Medieval / Desert Enemy Archetypes:**
-  1. **Sand-Wraith Raider** *(Chaser)* — Hooded desert bandit with curved bronze dagger.
-  2. **Dune Jackal** *(Pack Flanker)* — Fast desert hounds hunting in coordinated packs of 2–3.
-  3. **Sand-Viper** *(Ambush Serpent)* — Multi-segment desert serpent erupting from ambush rings and weaving in S-curves.
-  4. **Giant Desert Scorpion** *(Armored Lunger)* — Chitin-armored arachnid with snapping pincers, stinger tail, and short-range lunges.
-  5. **Brass Juggernaut** *(Shielded Brute)* — Hulking bronze desert knight with tower shield, heavy mace, and high knockback resistance.
-  6. **Sun-Cult Acolyte** *(Ranged Sorcerer)* — Floating robed desert mage with horned solar headdress, telegraphed aim laser, and arcane bolts.
-  7. **Pharaoh Warlord** *(Mini-Boss, every 5 waves)* — Towering crowned sovereign with twin greataxes and floating runic rings.
-- **3D Character Showcase:** Accessible from the Start screen to spin and inspect the Dune Ranger and all 7 enemies up close on a rotating sandstone pedestal.
+  - Open-front sculpted desert hood & wrapped turban/keffiyeh framing a clearly visible face (warm sunlit skin, sculpted brow & nose bridge, expressive eyes, lower desert face-cloth).
+  - Athletic layered tunic, bronze shoulder pauldron, arrow quiver, curved `TubeGeometry` recurve **Sun-Bow** firing luminous golden **Sun-Arrows**, sunlit running dust puffs, and a 6-segment *Journey*-style flowing crimson-and-gold scarf.
+  - Wired with `GLTFLoader` + `DRACOLoader` for optional custom `.glb` drop-in at `public/assets/models/desert-warrior.glb`.
+- **7 Desert Fantasy Enemies + Heavy HP Bars:**
+  1. **Sand-Wraith Raider** *(Chaser)* — Flared desert cloak & curved bronze scimitar.
+  2. **Dune Jackal** *(Pack Flanker, packs of 2–3)* — Contoured quadruped desert hound with articulated paws & bushy curved tail.
+  3. **Sand-Viper** *(Ambush Serpent)* — Diamond-scaled emerald cobra with sculpted hood, twin fangs & S-curve slither.
+  4. **Giant Desert Scorpion** *(Armored Lunger + HP bar)* — Striped chitin carapace, 6 curved legs, snapping pincers & arching glowing venom stinger.
+  5. **Brass Juggernaut** *(Shielded Brute + HP bar)* — Riveted bronze desert knight with crested helm, curved engraved Tower Shield & spiked morningstar.
+  6. **Sun-Cult Acolyte** *(Ranged Sorcerer)* — Flaring sapphire-gold robe, swept crescent horns & curved crook-staff with glowing arcane wisp.
+  7. **Pharaoh Warlord** *(Mini-Boss every 5 waves + HP bar)* — Striped Nemes sovereign with twin crescent greataxes & orbiting golden runic rings.
+- **3D Character Showcase:** Inspect the Dune Ranger and all 7 enemies up close from the Start screen on a Golden Hour pedestal with 360° drag and Active/Idle toggle.
 
-## 4. Controls & Combat Loop
-- **Mobile:** Floating one-thumb virtual joystick anywhere on screen (works in portrait and landscape).
-- **Desktop:** `WASD` / `Arrow` keys, `P`/`Esc` to pause, `M` to mute, `1`/`2`/`3` for upgrade selection.
-- **Auto-Aim & Fire:** Automatically locks onto the nearest enemy in range (with subtle firing-range ring and target reticle).
-- **Upgrades (8 total with rarity tiers & caps):** Faster Fire Rate, Faster Move Speed, Shard Magnet, Sunstone Vitality, Multi-Shot, Piercing Arrows, Orbiting Shield, and Sunstone Nova.
-- **Sunstone Beacon Twist:** Spawns every 15s for 9s with a light beam, floating crystal, and off-screen directional pointer. Standing inside doubles fire rate & score and charges a **healing shockwave** at 100%.
-
-## 5. Mobile Browser Optimizations
-- Renderer pixel ratio capped at `Math.min(window.devicePixelRatio, 2)`.
-- Player-centered directional shadow frustum for crisp shadows across the 68-unit-wide arena.
-- Clean resize/orientation handling, `touch-action: none`, `0.35s` upgrade modal anti-misclick lock, procedural Web Audio SFX with mute persistence, and automatic pause on tab hide (`visibilitychange`).
+## 4. Dramatic Spawn Zones & Controls
+- **Rim Portal Archways** flare with swirling arcane vortices and trigger a subtle off-screen directional warning pulse when surging outside the camera view.
+- **Mid-Arena Ambush Zones** erupt with rotating geometric runic summoning circles, rising vertical light beams, and sand-cloud bursts.
+- **Boss Summoning Ritual:** Massive crimson-gold light pillar & dual counter-rotating rune seals before the **Pharaoh Warlord** steps forth every 5 waves.
+- **Controls:** One-thumb floating virtual joystick (mobile) + `WASD`/Arrows (desktop), auto-aim & auto-fire, 8 upgrades with rarity tiers & caps, chargeable **Sunstone Beacon** with healing shockwave, Pause/Mute HUD controls, and Warm Golden Hour Fantasy UI.
