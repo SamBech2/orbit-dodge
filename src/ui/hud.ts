@@ -32,6 +32,9 @@ export class HudController {
   private readonly waveLabel: HTMLElement;
   private readonly scoreLabel: HTMLElement;
   private readonly timeLabel: HTMLElement;
+  private readonly comboPill: HTMLElement;
+  private readonly comboLabel: HTMLElement;
+  private readonly comboFill: HTMLElement;
   private readonly beaconBanner: HTMLElement;
   private readonly beaconArrow: HTMLElement;
   private readonly gateWarningArrow: HTMLElement;
@@ -75,6 +78,9 @@ export class HudController {
     this.waveLabel = this.requireEl('wave-label');
     this.scoreLabel = this.requireEl('score-label');
     this.timeLabel = this.requireEl('time-label');
+    this.comboPill = this.requireEl('combo-pill');
+    this.comboLabel = this.requireEl('combo-label');
+    this.comboFill = this.requireEl('combo-fill');
     this.beaconBanner = this.requireEl('beacon-banner');
     this.beaconArrow = this.requireEl('beacon-arrow');
     this.gateWarningArrow = this.requireEl('gate-warning-arrow');
@@ -254,10 +260,14 @@ export class HudController {
       this.renderHpPips(snapshot.hp, snapshot.maxHp);
     }
 
-    const upgradeSig = Object.values(snapshot.upgrades).join(',');
+    const upgradeSig = `${Object.values(snapshot.upgrades).join(',')}|${snapshot.evolutions.solarRain ? 1 : 0}${snapshot.evolutions.blazingChakrams ? 1 : 0}`;
     if (upgradeSig !== this.lastUpgradeSig) {
       this.lastUpgradeSig = upgradeSig;
-      this.renderBuildSummary(this.activeUpgradesStrip, snapshot.upgrades);
+      this.renderBuildSummary(
+        this.activeUpgradesStrip,
+        snapshot.upgrades,
+        snapshot.evolutions,
+      );
     }
 
     const xpRatio = Math.min(1, Math.max(0, snapshot.xp / snapshot.xpToNext));
@@ -266,6 +276,24 @@ export class HudController {
     this.waveLabel.textContent = `WAVE ${snapshot.wave}`;
     this.scoreLabel.textContent = snapshot.score.toLocaleString();
     this.timeLabel.textContent = formatTime(snapshot.elapsedSeconds);
+
+    // Compact Combo / Sunstone Fever pill (hidden below 2 streak)
+    if (snapshot.comboCount >= 2 && snapshot.comboTimer > 0) {
+      this.comboPill.classList.remove('hidden');
+      this.comboPill.classList.toggle('fever', snapshot.feverActive);
+      const mult = 1 + Math.min(4, Math.floor(snapshot.comboCount / 4));
+      this.comboLabel.textContent = snapshot.feverActive
+        ? `☀ FEVER ${snapshot.comboCount} • ${mult}×`
+        : `${snapshot.comboCount} STREAK • ${mult}×`;
+      const ratio = Math.min(
+        1,
+        Math.max(0, snapshot.comboTimer / Math.max(0.1, snapshot.comboMaxTimer)),
+      );
+      this.comboFill.style.width = `${(ratio * 100).toFixed(1)}%`;
+    } else {
+      this.comboPill.classList.add('hidden');
+      this.comboPill.classList.remove('fever');
+    }
 
     if (snapshot.beaconActive) {
       this.beaconBanner.classList.remove('hidden');
@@ -337,8 +365,23 @@ export class HudController {
   private renderBuildSummary(
     container: HTMLElement,
     upgrades: UpgradeLevels,
+    evolutions?: HudSnapshot['evolutions'],
   ): void {
     container.innerHTML = '';
+    if (evolutions?.solarRain) {
+      const evo = document.createElement('span');
+      evo.className = 'upgrade-chip evolved';
+      evo.textContent = '☀ SOLAR RAIN';
+      evo.title = 'Evolved Synergy: +2 Blazing Wide-Arc Sun-Arrows';
+      container.appendChild(evo);
+    }
+    if (evolutions?.blazingChakrams) {
+      const evo = document.createElement('span');
+      evo.className = 'upgrade-chip evolved';
+      evo.textContent = '🔥 CHAKRAMS';
+      evo.title = 'Evolved Synergy: Fast Golden Chakram Rings (2× Damage)';
+      container.appendChild(evo);
+    }
     for (const meta of UPGRADE_CATALOG) {
       const lvl = upgrades[meta.id];
       if (lvl <= 0) continue;

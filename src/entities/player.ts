@@ -5,6 +5,9 @@ import {
 } from '../game/collision';
 import {
   ARENA_RADIUS,
+  FEVER_FIRE_MULTIPLIER,
+  LOTUS_SPEED_SURGE_DURATION,
+  LOTUS_SPEED_SURGE_MULT,
   PALETTE,
   PLAYER_AUTO_AIM_RANGE,
   PLAYER_BASE_FIRE_INTERVAL,
@@ -13,7 +16,13 @@ import {
   PLAYER_INVULN_DURATION,
   PLAYER_RADIUS,
 } from '../game/constants';
-import type { InputVector, UpgradeId, UpgradeLevels } from '../game/types';
+import { getGlowSpriteTexture } from '../game/textures';
+import type {
+  InputVector,
+  UpgradeId,
+  UpgradeLevels,
+  WeaponEvolutions,
+} from '../game/types';
 import {
   buildDuneRangerRig,
   loadHeroGlbModel,
@@ -24,6 +33,18 @@ export interface ShieldOrbPosition {
   x: number;
   z: number;
   radius: number;
+  damage: number;
+}
+
+function normalizeAngle(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function lerpAngle(from: number, to: number, alpha: number): number {
+  return from + normalizeAngle(to - from) * alpha;
 }
 
 export class Player {
@@ -51,9 +72,12 @@ export class Player {
   private readonly muzzleFlashMat: THREE.MeshBasicMaterial;
   private readonly targetReticle: THREE.Mesh;
   private readonly shieldGroup = new THREE.Group();
-  private readonly shieldOrbs: THREE.Mesh[] = [];
+  private readonly shieldOrbs: THREE.Object3D[] = [];
   private readonly shieldGeo: THREE.OctahedronGeometry;
   private readonly shieldMat: THREE.MeshStandardMaterial;
+  private readonly chakramGeo: THREE.TorusGeometry;
+  private readonly chakramMat: THREE.MeshStandardMaterial;
+  private readonly chakramGlowMat: THREE.SpriteMaterial;
   private readonly novaRing: THREE.Mesh;
   private readonly novaRingMat: THREE.MeshBasicMaterial;
   private readonly dustGeo: THREE.SphereGeometry;
@@ -65,17 +89,27 @@ export class Player {
     vy: number;
   }> = [];
 
-  private readonly shieldOrbitRadius = 2.15;
-  private readonly shieldOrbRadius = 0.38;
+  private readonly baseShieldOrbitRadius = 2.15;
+  private readonly baseShieldOrbRadius = 0.38;
+
+  private vx = 0;
+  private vz = 0;
+  private facingAngle = 0;
+  private aimYaw = 0;
+  private currentAimOffset = 0;
+  private bankRoll = 0;
+  private stridePitch = 0;
+  private hasActiveTarget = false;
+  private chakramsEvolvedVisual = false;
 
   private invulnTimer = 0;
   private hitFlashTimer = 0;
+  private speedSurgeTimer = 0;
   private muzzleTimer = 0;
   private attackPulse = 0;
   private dustSpawnTimer = 0;
   private popScale = 1;
   private shieldAngle = 0;
-  private facingAngle = 0;
   private novaCooldown = 0;
   private novaAnimTimer = 0;
   private novaAnimRadius = 5.5;
@@ -84,7 +118,7 @@ export class Player {
   constructor(scene: THREE.Scene) {
     this.scene = scene;
     this.dustGeo = new THREE.SphereGeometry(0.18, 6, 6);
-    // Procedural articulated Dune Ranger default rig
+    // Procedural articulated Dune Ranger default rig (upgraded async to CC0 KayKit GLB)
     this.rig = buildDuneRangerRig();
     this.characterPivot.add(this.rig.root);
 
@@ -96,7 +130,7 @@ export class Player {
       opacity: 0,
     });
     this.muzzleFlash = new THREE.Mesh(flashGeo, this.muzzleFlashMat);
-    this.muzzleFlash.position.set(0, 1.02, 0.85);
+    this.muzzleFlash.position.set(0, 1.05, 0.9);
     this.characterPivot.add(this.muzzleFlash);
 
     this.group.add(this.characterPivot);
@@ -131,14 +165,30 @@ export class Player {
     rangeRing.position.y = 0.02;
     this.group.add(rangeRing);
 
-    // Orbiting shield group
+    // Orbiting shield orbs + Blazing Chakrams evolution geometries
     this.shieldGeo = new THREE.OctahedronGeometry(0.32, 0);
     this.shieldMat = new THREE.MeshStandardMaterial({
       color: PALETTE.shield,
       emissive: 0xd99b26,
-      emissiveIntensity: 0.28,
-      roughness: 0.45,
-      metalness: 0.12,
+      emissiveIntensity: 0.32,
+      roughness: 0.42,
+      metalness: 0.16,
+    });
+    this.chakramGeo = new THREE.TorusGeometry(0.42, 0.09, 8, 22);
+    this.chakramMat = new THREE.MeshStandardMaterial({
+      color: 0xffd36e,
+      emissive: 0xff6b2b,
+      emissiveIntensity: 0.78,
+      roughness: 0.22,
+      metalness: 0.58,
+    });
+    this.chakramGlowMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: 0xff9d3b,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
     this.group.add(this.shieldGroup);
 
@@ -172,7 +222,7 @@ export class Player {
 
     scene.add(this.group);
 
-    // Seamless async upgrade to custom .glb if present in public/assets/models/desert-warrior.glb
+    // Seamless async upgrade to bundled CC0 KayKit GLB
     void this.tryLoadCustomGlb();
   }
 
@@ -188,14 +238,24 @@ export class Player {
   public reset(): void {
     this.position.set(0, 0, 0);
     this.group.position.set(0, 0, 0);
+    this.vx = 0;
+    this.vz = 0;
+    this.facingAngle = 0;
+    this.aimYaw = 0;
+    this.currentAimOffset = 0;
+    this.bankRoll = 0;
+    this.stridePitch = 0;
+    this.hasActiveTarget = false;
+    this.chakramsEvolvedVisual = false;
+
     this.maxHp = PLAYER_BASE_MAX_HP;
     this.hp = this.maxHp;
     this.invulnTimer = 0;
     this.hitFlashTimer = 0;
+    this.speedSurgeTimer = 0;
     this.muzzleTimer = 0;
     this.attackPulse = 0;
     this.popScale = 1;
-    this.facingAngle = 0;
     this.novaCooldown = 2.5;
     this.novaAnimTimer = 0;
     this.novaRing.visible = false;
@@ -211,8 +271,10 @@ export class Player {
       sunstoneNova: 0,
     };
     this.rig.setHitFlash(false);
+    this.rig.setAimYawOffset?.(0);
     this.wasFlashing = false;
     this.characterPivot.visible = true;
+    this.characterPivot.rotation.set(0, 0, 0);
     this.dustSpawnTimer = 0;
     for (const puff of this.dustPuffs) {
       this.scene.remove(puff.mesh);
@@ -225,14 +287,30 @@ export class Player {
   public applyUpgrade(id: UpgradeId): void {
     this.upgrades[id] += 1;
     this.triggerPop(1.24);
-    if (id === 'orbitShield') {
+    if (id === 'orbitShield' || id === 'sunstoneNova') {
+      if (id === 'sunstoneNova' && this.upgrades.sunstoneNova === 1) {
+        this.novaCooldown = 0.4;
+      }
       this.syncShieldOrbs();
     } else if (id === 'vitality') {
       this.maxHp += 1;
       this.hp = Math.min(this.maxHp, this.hp + 2);
-    } else if (id === 'sunstoneNova' && this.upgrades.sunstoneNova === 1) {
-      this.novaCooldown = 0.4;
     }
+  }
+
+  public hasSolarRain(): boolean {
+    return this.upgrades.fireRate >= 3 && this.upgrades.multiShot >= 2;
+  }
+
+  public hasBlazingChakrams(): boolean {
+    return this.upgrades.orbitShield >= 2 && this.upgrades.sunstoneNova >= 2;
+  }
+
+  public getEvolutions(): WeaponEvolutions {
+    return {
+      solarRain: this.hasSolarRain(),
+      blazingChakrams: this.hasBlazingChakrams(),
+    };
   }
 
   public heal(amount = 1): boolean {
@@ -242,12 +320,22 @@ export class Player {
     return true;
   }
 
-  public getMoveSpeed(): number {
-    return PLAYER_BASE_SPEED * (1 + this.upgrades.moveSpeed * 0.14);
+  public triggerSpeedSurge(duration = LOTUS_SPEED_SURGE_DURATION): void {
+    this.speedSurgeTimer = Math.max(this.speedSurgeTimer, duration);
+    this.triggerPop(1.18);
   }
 
-  public getFireInterval(beaconBoost: boolean): number {
-    const base = PLAYER_BASE_FIRE_INTERVAL / (1 + this.upgrades.fireRate * 0.22);
+  public getMoveSpeed(): number {
+    const surgeMult = this.speedSurgeTimer > 0 ? LOTUS_SPEED_SURGE_MULT : 1;
+    return PLAYER_BASE_SPEED * (1 + this.upgrades.moveSpeed * 0.14) * surgeMult;
+  }
+
+  public getFireInterval(beaconBoost: boolean, feverActive = false): number {
+    let rateMult = 1 + this.upgrades.fireRate * 0.22;
+    if (feverActive) {
+      rateMult *= FEVER_FIRE_MULTIPLIER;
+    }
+    const base = PLAYER_BASE_FIRE_INTERVAL / rateMult;
     return beaconBoost ? base * 0.5 : base;
   }
 
@@ -268,8 +356,9 @@ export class Player {
   }
 
   public triggerMuzzleFlash(): void {
-    this.muzzleTimer = 0.08;
+    this.muzzleTimer = 0.085;
     this.attackPulse = 1.0;
+    this.rig.triggerAttack?.();
   }
 
   public triggerPop(scale = 1.18): void {
@@ -313,6 +402,43 @@ export class Player {
     this.targetReticle.scale.setScalar(s);
   }
 
+  /**
+   * Smoothly aims the hero's upper torso & Sun-Bow toward the locked enemy
+   * independently of lower-body stride direction (aim-while-running).
+   */
+  public updateAimTarget(
+    target: { x: number; z: number } | null,
+    dt: number,
+  ): void {
+    if (!target) {
+      this.hasActiveTarget = false;
+      this.currentAimOffset *= Math.exp(-10 * dt);
+      this.rig.setAimYawOffset?.(this.currentAimOffset);
+      this.muzzleFlash.position.set(0, 1.05, 0.9);
+      return;
+    }
+
+    this.hasActiveTarget = true;
+    const dx = target.x - this.position.x;
+    const dz = target.z - this.position.z;
+    if (dx * dx + dz * dz > 0.001) {
+      const desiredAim = Math.atan2(dx, dz);
+      this.aimYaw = lerpAngle(this.aimYaw, desiredAim, 1 - Math.exp(-18 * dt));
+    }
+
+    const desiredOffset = normalizeAngle(this.aimYaw - this.facingAngle);
+    this.currentAimOffset +=
+      (desiredOffset - this.currentAimOffset) * (1 - Math.exp(-16 * dt));
+    this.rig.setAimYawOffset?.(this.currentAimOffset);
+
+    // Keep muzzle flash aligned with upper-body aim direction
+    this.muzzleFlash.position.set(
+      Math.sin(this.currentAimOffset) * 0.9,
+      1.05,
+      Math.cos(this.currentAimOffset) * 0.9,
+    );
+  }
+
   public takeDamage(amount = 1): boolean {
     if (this.invulnTimer > 0 || this.hp <= 0) {
       return false;
@@ -328,16 +454,35 @@ export class Player {
     const dx = targetX - this.position.x;
     const dz = targetZ - this.position.z;
     if (dx * dx + dz * dz > 0.001) {
-      this.facingAngle = Math.atan2(dx, dz);
+      this.aimYaw = Math.atan2(dx, dz);
     }
   }
 
   public update(input: InputVector, dt: number): void {
+    if (this.speedSurgeTimer > 0) {
+      this.speedSurgeTimer = Math.max(0, this.speedSurgeTimer - dt);
+    }
+
     const oasisMult = getOasisSpeedMultiplier(this.position.x, this.position.z);
-    const speed = this.getMoveSpeed() * oasisMult;
-    const moveMag = Math.hypot(input.x, input.z);
-    this.position.x += input.x * speed * dt;
-    this.position.z += input.z * speed * dt;
+    const maxSpeed = this.getMoveSpeed() * oasisMult;
+    const inputMag = Math.hypot(input.x, input.z);
+
+    // Fluid momentum: snappy acceleration + crisp deceleration
+    const desiredVx = input.x * maxSpeed;
+    const desiredVz = input.z * maxSpeed;
+    const accelRate = inputMag > 0.05 ? 16.0 : 14.0;
+    const velAlpha = 1 - Math.exp(-accelRate * dt);
+    this.vx += (desiredVx - this.vx) * velAlpha;
+    this.vz += (desiredVz - this.vz) * velAlpha;
+
+    const actualSpeed = Math.hypot(this.vx, this.vz);
+    if (actualSpeed < 0.03 && inputMag <= 0.05) {
+      this.vx = 0;
+      this.vz = 0;
+    }
+
+    this.position.x += this.vx * dt;
+    this.position.z += this.vz * dt;
 
     // Resolve collisions against archway columns, torch braziers & crumbling temple walls
     resolveArenaStaticCollisions(this.position, this.radius);
@@ -352,16 +497,46 @@ export class Player {
       this.position.z = (this.position.z / dist) * maxDist;
     }
 
-    if (moveMag > 0.06) {
-      this.facingAngle = Math.atan2(input.x, input.z);
+    // Smooth shortest-angle leg facing + subtle banking roll into turns
+    const prevFacing = this.facingAngle;
+    if (actualSpeed > 0.45) {
+      const moveAngle = Math.atan2(this.vx, this.vz);
+      this.facingAngle = lerpAngle(
+        this.facingAngle,
+        moveAngle,
+        1 - Math.exp(-15 * dt),
+      );
+    } else if (this.hasActiveTarget) {
+      // When standing still and shooting, gently align legs toward the target too
+      this.facingAngle = lerpAngle(
+        this.facingAngle,
+        this.aimYaw,
+        1 - Math.exp(-10 * dt),
+      );
     }
+
+    const turnRate =
+      dt > 0.0001 ? normalizeAngle(this.facingAngle - prevFacing) / dt : 0;
+    const speedRatio = Math.min(1, actualSpeed / Math.max(1, maxSpeed));
+    const targetRoll = THREE.MathUtils.clamp(
+      -turnRate * 0.035 * speedRatio,
+      -0.22,
+      0.22,
+    );
+    this.bankRoll += (targetRoll - this.bankRoll) * (1 - Math.exp(-12 * dt));
+
+    const targetPitch = speedRatio * 0.095;
+    this.stridePitch +=
+      (targetPitch - this.stridePitch) * (1 - Math.exp(-10 * dt));
 
     this.group.position.set(this.position.x, 0, this.position.z);
     this.group.rotation.y = this.facingAngle;
+    this.characterPivot.rotation.z = this.bankRoll;
+    this.characterPivot.rotation.x = this.stridePitch;
 
-    // Animate Dune Ranger rig (or custom GLB AnimationMixer)
+    // Animate Dune Ranger rig (CC0 KayKit AnimationMixer or fallback rig)
     this.attackPulse = Math.max(0, this.attackPulse - dt * 5.2);
-    this.rig.updateAnim(moveMag * speed, dt, this.attackPulse);
+    this.rig.updateAnim(actualSpeed, dt, this.attackPulse);
 
     // Smooth scale-pop recovery
     this.popScale += (1 - this.popScale) * Math.min(1, dt * 14);
@@ -370,7 +545,7 @@ export class Player {
     // Muzzle flash fade
     if (this.muzzleTimer > 0) {
       this.muzzleTimer = Math.max(0, this.muzzleTimer - dt);
-      const ratio = this.muzzleTimer / 0.08;
+      const ratio = this.muzzleTimer / 0.085;
       this.muzzleFlashMat.opacity = ratio * 0.9;
       this.muzzleFlash.scale.setScalar(0.8 + ratio * 0.7);
     } else {
@@ -408,21 +583,26 @@ export class Player {
       this.characterPivot.visible = true;
     }
 
-    // Orbiting shield rotation
-    this.shieldAngle += dt * 3.2;
+    // Orbiting shield / Blazing Chakrams rotation
+    const evolved = this.hasBlazingChakrams();
+    this.shieldAngle += dt * (evolved ? 4.8 : 3.2);
     this.shieldGroup.rotation.y = this.shieldAngle - this.facingAngle;
     for (const orb of this.shieldOrbs) {
-      orb.rotation.y += dt * 3.5;
-      orb.rotation.x += dt * 2.1;
+      if (evolved) {
+        orb.rotation.y += dt * 9.5;
+      } else {
+        orb.rotation.y += dt * 3.5;
+        orb.rotation.x += dt * 2.1;
+      }
     }
 
-    // Sunlit desert dust puffs at feet while running
-    if (moveMag > 0.2) {
+    // Sunlit desert dust puffs at feet while running (emerald-gold shimmer during speed surge)
+    if (actualSpeed > 2.2) {
       this.dustSpawnTimer -= dt;
       if (this.dustSpawnTimer <= 0) {
-        this.dustSpawnTimer = 0.14;
+        this.dustSpawnTimer = this.speedSurgeTimer > 0 ? 0.08 : 0.13;
         const mat = new THREE.MeshBasicMaterial({
-          color: 0xf4d2a0,
+          color: this.speedSurgeTimer > 0 ? 0x8ef2cf : 0xf4d2a0,
           transparent: true,
           opacity: 0.55,
           depthWrite: false,
@@ -464,13 +644,19 @@ export class Player {
   public getShieldOrbPositions(): ShieldOrbPosition[] {
     const count = this.shieldOrbs.length;
     if (count === 0) return [];
+    const evolved = this.hasBlazingChakrams();
+    const orbitR = evolved ? 2.5 : this.baseShieldOrbitRadius;
+    const hitR = evolved ? 0.56 : this.baseShieldOrbRadius;
+    const dmg = evolved ? 2 : 1;
+
     const result: ShieldOrbPosition[] = [];
     for (let i = 0; i < count; i++) {
       const a = this.shieldAngle + (i / count) * Math.PI * 2;
       result.push({
-        x: this.position.x + Math.cos(a) * this.shieldOrbitRadius,
-        z: this.position.z + Math.sin(a) * this.shieldOrbitRadius,
-        radius: this.shieldOrbRadius,
+        x: this.position.x + Math.cos(a) * orbitR,
+        z: this.position.z + Math.sin(a) * orbitR,
+        radius: hitR,
+        damage: dmg,
       });
     }
     return result;
@@ -478,24 +664,50 @@ export class Player {
 
   private syncShieldOrbs(): void {
     const desired = this.upgrades.orbitShield;
+    const evolved = this.hasBlazingChakrams();
+
+    // If evolution state changed, rebuild meshes cleanly
+    if (evolved !== this.chakramsEvolvedVisual) {
+      for (const orb of this.shieldOrbs) {
+        this.shieldGroup.remove(orb);
+      }
+      this.shieldOrbs.length = 0;
+      this.chakramsEvolvedVisual = evolved;
+    }
+
     while (this.shieldOrbs.length > desired) {
       const orb = this.shieldOrbs.pop();
       if (orb) this.shieldGroup.remove(orb);
     }
     while (this.shieldOrbs.length < desired) {
-      const orb = new THREE.Mesh(this.shieldGeo, this.shieldMat);
-      orb.castShadow = true;
-      this.shieldGroup.add(orb);
-      this.shieldOrbs.push(orb);
+      if (evolved) {
+        const chakramGroup = new THREE.Group();
+        const ring = new THREE.Mesh(this.chakramGeo, this.chakramMat);
+        ring.rotation.x = Math.PI / 2;
+        ring.castShadow = true;
+        const core = new THREE.Mesh(this.shieldGeo, this.shieldMat);
+        core.scale.setScalar(0.55);
+        const halo = new THREE.Sprite(this.chakramGlowMat);
+        halo.scale.set(1.55, 1.55, 1);
+        chakramGroup.add(ring, core, halo);
+        this.shieldGroup.add(chakramGroup);
+        this.shieldOrbs.push(chakramGroup);
+      } else {
+        const orb = new THREE.Mesh(this.shieldGeo, this.shieldMat);
+        orb.castShadow = true;
+        this.shieldGroup.add(orb);
+        this.shieldOrbs.push(orb);
+      }
     }
 
+    const orbitR = evolved ? 2.5 : this.baseShieldOrbitRadius;
     const count = this.shieldOrbs.length;
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2;
       this.shieldOrbs[i].position.set(
-        Math.cos(a) * this.shieldOrbitRadius,
-        0.82,
-        Math.sin(a) * this.shieldOrbitRadius,
+        Math.cos(a) * orbitR,
+        0.85,
+        Math.sin(a) * orbitR,
       );
     }
   }

@@ -101,6 +101,11 @@ export interface ScreenPoint {
   onScreen: boolean;
 }
 
+export interface WeaponEvolutions {
+  solarRain: boolean;
+  blazingChakrams: boolean;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   hp: number;
@@ -119,6 +124,11 @@ export interface HudSnapshot {
   playerInBeacon: boolean;
   beaconScreenPos: ScreenPoint | null;
   gateWarningScreenPos: ScreenPoint | null;
+  comboCount: number;
+  comboTimer: number;
+  comboMaxTimer: number;
+  feverActive: boolean;
+  evolutions: WeaponEvolutions;
   muted: boolean;
   upgrades: UpgradeLevels;
 }

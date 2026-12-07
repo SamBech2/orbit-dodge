@@ -21,6 +21,7 @@ import {
   createWindSandTextures,
   getGlowSpriteTexture,
 } from './textures';
+import { createDesertTerrainMaterial } from './terrainShader';
 import type { ScreenPoint } from './types';
 
 interface GateVisual {
@@ -85,6 +86,9 @@ export class ArenaScene {
   private readonly lotusBlooms: THREE.Group[] = [];
   private readonly sandStreaks: SandStreak[] = [];
   private readonly hawks: CirclingHawk[] = [];
+  private readonly sandFalls: THREE.Mesh[] = [];
+  private canyonRiverTex: THREE.CanvasTexture | null = null;
+  private terrainMat: THREE.ShaderMaterial | null = null;
 
   private dirLight!: THREE.DirectionalLight;
   private oasisWaterMesh: THREE.Mesh | null = null;
@@ -377,6 +381,19 @@ export class ArenaScene {
     if (this.oasisFoamMesh) {
       const s = 1 + Math.sin(this.animTime * 1.8) * 0.015;
       this.oasisFoamMesh.scale.setScalar(s);
+    }
+    if (this.terrainMat) {
+      this.terrainMat.uniforms.uTime.value = this.animTime;
+    }
+    if (this.canyonRiverTex) {
+      this.canyonRiverTex.offset.y -= dt * 0.14;
+    }
+    for (let i = 0; i < this.sandFalls.length; i++) {
+      const sf = this.sandFalls[i];
+      const sway = Math.sin(this.animTime * 4.5 + i * 1.8) * 0.06;
+      sf.scale.x = 1 + sway;
+      const mat = sf.material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.36 + Math.sin(this.animTime * 7 + i * 2.1) * 0.08;
     }
 
     // Circling desert hawks soaring overhead
@@ -1229,13 +1246,13 @@ export class ArenaScene {
    * pyramids, and the northern Desert Citadel skyline.
    */
   private buildDesertValleyExterior(
-    sandTex: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture },
+    _sandTex: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture },
     stoneMat: THREE.MeshStandardMaterial,
     capMat: THREE.MeshStandardMaterial,
     goldMat: THREE.MeshStandardMaterial,
   ): void {
-    // 1. Sculpted rolling desert valley terrain
-    const duneGeo = new THREE.PlaneGeometry(410, 410, 64, 64);
+    // 1. Sculpted rolling desert valley terrain powered by custom GLSL Desert Terrain Shader
+    const duneGeo = new THREE.PlaneGeometry(420, 420, 96, 96);
     duneGeo.rotateX(-Math.PI / 2);
     const posAttr = duneGeo.attributes.position;
 
@@ -1245,53 +1262,83 @@ export class ArenaScene {
       const dist = Math.hypot(x, z);
 
       if (dist <= ARENA_RADIUS + 3.2) {
-        posAttr.setY(i, -2.45);
+        posAttr.setY(i, -2.65);
       } else {
-        const blend = Math.min(1, (dist - (ARENA_RADIUS + 3.2)) / 26);
-        const ridge1 = Math.sin(x * 0.045 + z * 0.032) * 4.4;
-        const ridge2 = Math.cos(x * 0.028 - z * 0.052) * 3.4;
-        const valleyBowl = Math.min(14, Math.max(0, (dist - 62) * 0.14));
-        const y = -2.2 + blend * (ridge1 + ridge2 + valleyBowl + 2.4);
+        const blend = Math.min(1, (dist - (ARENA_RADIUS + 3.2)) / 24);
+        const ridge1 = Math.sin(x * 0.048 + z * 0.032) * 4.8;
+        const ridge2 = Math.cos(x * 0.028 - z * 0.055) * 3.6;
+        const valleyBowl = Math.min(16, Math.max(0, (dist - 64) * 0.16));
+        // Carve a scenic meandering river channel along the eastern/northern valley floor
+        const riverCenterX = 58 + Math.sin(z * 0.045) * 12;
+        const riverDist = Math.abs(x - riverCenterX);
+        const riverCarve =
+          dist > ARENA_RADIUS + 6 && riverDist < 12
+            ? -Math.cos((riverDist / 12) * Math.PI * 0.5) * 4.8
+            : 0;
+        const y = -2.2 + blend * (ridge1 + ridge2 + valleyBowl + 2.4) + riverCarve;
         posAttr.setY(i, y);
       }
     }
     duneGeo.computeVertexNormals();
 
-    const duneMat = new THREE.MeshStandardMaterial({
-      map: sandTex.map,
-      bumpMap: sandTex.bumpMap,
-      bumpScale: 0.18,
-      roughness: 0.92,
-      metalness: 0.02,
-      flatShading: true,
-    });
-    const dunes = new THREE.Mesh(duneGeo, duneMat);
-    dunes.receiveShadow = true;
+    this.terrainMat = createDesertTerrainMaterial();
+    const dunes = new THREE.Mesh(duneGeo, this.terrainMat);
     this.scene.add(dunes);
-    this.disposables.push(duneGeo, duneMat);
+    this.disposables.push(duneGeo, this.terrainMat);
 
-    // 2. Stepped Desert Canyon / Plateau Cliff Walls framing the valley
+    // 1b. Shimmering Winding Canyon River meandering along the carved eastern valley channel
+    const riverTex = createOasisWaterTexture();
+    riverTex.repeat.set(2, 14);
+    this.canyonRiverTex = riverTex;
+    this.disposables.push(riverTex);
+
+    const riverPoints: THREE.Vector3[] = [];
+    for (let z = -150; z <= 140; z += 14) {
+      const rx = 58 + Math.sin(z * 0.045) * 12;
+      riverPoints.push(new THREE.Vector3(rx, -3.1, z));
+    }
+    const riverCurve = new THREE.CatmullRomCurve3(riverPoints);
+    const riverGeo = new THREE.TubeGeometry(riverCurve, 64, 5.2, 6, false);
+    riverGeo.scale(1, 0.05, 1);
+    const riverMat = new THREE.MeshStandardMaterial({
+      map: riverTex,
+      color: 0x62c8c2,
+      emissive: 0x1c5c63,
+      emissiveIntensity: 0.25,
+      roughness: 0.14,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const riverMesh = new THREE.Mesh(riverGeo, riverMat);
+    riverMesh.position.y = -2.85;
+    this.scene.add(riverMesh);
+    this.disposables.push(riverGeo, riverMat);
+
+    // 2. Stepped Desert Canyon / Plateau Cliff Walls + Petra-style Rock-Cut Temples
     const cliffMat = new THREE.MeshStandardMaterial({
-      color: 0xc28f6c,
+      color: 0xb97a5b,
       roughness: 0.92,
       flatShading: true,
     });
     const cliffCapMat = new THREE.MeshStandardMaterial({
-      color: 0xd9ad82,
-      roughness: 0.9,
+      color: 0xd8a87b,
+      roughness: 0.88,
       flatShading: true,
     });
-    this.disposables.push(cliffMat, cliffCapMat);
+    const templeGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xffc668,
+    });
+    this.disposables.push(cliffMat, cliffCapMat, templeGlowMat);
 
     const cliffSegments = 16;
     for (let i = 0; i < cliffSegments; i++) {
-      // Leave a wide scenic canyon gap to the north so the Citadel & Pyramids shine through
       const angle = (i / cliffSegments) * Math.PI * 2;
       if (Math.sin(angle) < -0.68) continue;
 
-      const dist = 84 + (i % 3) * 8;
-      const height = 10 + (i % 4) * 4.2;
-      const width = 22 + (i % 2) * 7;
+      const dist = 86 + (i % 3) * 8;
+      const height = 12 + (i % 4) * 4.5;
+      const width = 24 + (i % 2) * 7;
 
       const cliffGroup = new THREE.Group();
       cliffGroup.position.set(Math.cos(angle) * dist, 0, Math.sin(angle) * dist);
@@ -1304,43 +1351,137 @@ export class ArenaScene {
       lowerTier.position.y = height * 0.32;
 
       const upperTier = new THREE.Mesh(
-        new THREE.BoxGeometry(width * 0.78, height * 0.42, 10),
+        new THREE.BoxGeometry(width * 0.78, height * 0.44, 10),
         cliffCapMat,
       );
-      upperTier.position.set((i % 2 === 0 ? 1 : -1) * 1.4, height * 0.76, -1.5);
-
+      upperTier.position.set((i % 2 === 0 ? 1 : -1) * 1.4, height * 0.78, -1.5);
       cliffGroup.add(lowerTier, upperTier);
+
+      // Carve monumental Petra-style Rock-Cut Cliffside Temples into 3 prominent valley faces!
+      if (i === 1 || i === 7 || i === 13) {
+        const temple = new THREE.Group();
+        temple.position.set(0, 1.0, 7.2);
+
+        const colGeo = new THREE.CylinderGeometry(0.58, 0.68, 8.8, 8);
+        for (const cx of [-4.8, -1.8, 1.8, 4.8]) {
+          const col = new THREE.Mesh(colGeo, capMat);
+          col.position.set(cx, 4.4, 0.4);
+          temple.add(col);
+        }
+        const entablature = new THREE.Mesh(
+          new THREE.BoxGeometry(12.2, 1.4, 1.8),
+          stoneMat,
+        );
+        entablature.position.set(0, 9.2, 0.2);
+        const pediment = new THREE.Mesh(
+          new THREE.ConeGeometry(7.2, 3.6, 4),
+          capMat,
+        );
+        pediment.rotation.y = Math.PI * 0.25;
+        pediment.scale.set(1.2, 1, 0.25);
+        pediment.position.set(0, 11.4, 0.2);
+        const goldFrieze = new THREE.Mesh(
+          new THREE.BoxGeometry(11.6, 0.45, 1.9),
+          goldMat,
+        );
+        goldFrieze.position.set(0, 8.9, 0.25);
+        const doorway = new THREE.Mesh(
+          new THREE.BoxGeometry(2.6, 5.4, 0.5),
+          templeGlowMat,
+        );
+        doorway.position.set(0, 2.7, -0.1);
+
+        temple.add(entablature, pediment, goldFrieze, doorway);
+        cliffGroup.add(temple);
+        this.disposables.push(colGeo);
+      }
+
       this.scene.add(cliffGroup);
     }
 
-    // 3. Weathered Multi-Arch Sandstone Aqueducts spanning the eastern & western dunes
+    // 3. Weathered Multi-Arch Sandstone Aqueducts + Animated Cascading Sand-Falls!
     const buildAqueduct = (xPos: number, rotY: number): void => {
       const aq = new THREE.Group();
       aq.position.set(xPos, -0.5, -18);
       aq.rotation.y = rotY;
 
-      const pierGeo = new THREE.BoxGeometry(2.2, 11, 2.4);
-      const archGeo = new THREE.TorusGeometry(3.8, 0.85, 6, 12, Math.PI);
-      const deckGeo = new THREE.BoxGeometry(44, 1.8, 2.8);
-      this.disposables.push(pierGeo, archGeo, deckGeo);
+      const pierGeo = new THREE.BoxGeometry(2.2, 11.5, 2.5);
+      const archGeo = new THREE.TorusGeometry(3.8, 0.88, 6, 12, Math.PI);
+      const deckGeo = new THREE.BoxGeometry(44, 1.9, 2.9);
+      const sandFallGeo = new THREE.PlaneGeometry(2.4, 12.2);
+      const mistGeo = new THREE.SphereGeometry(2.2, 8, 6);
+      this.disposables.push(pierGeo, archGeo, deckGeo, sandFallGeo, mistGeo);
 
       for (let p = -2; p <= 2; p++) {
         const pier = new THREE.Mesh(pierGeo, stoneMat);
-        pier.position.set(p * 8.4, 5.5, 0);
+        pier.position.set(p * 8.4, 5.75, 0);
         aq.add(pier);
         if (p < 2) {
           const arch = new THREE.Mesh(archGeo, capMat);
-          arch.position.set(p * 8.4 + 4.2, 7.6, 0);
+          arch.position.set(p * 8.4 + 4.2, 7.8, 0);
           aq.add(arch);
         }
       }
       const deck = new THREE.Mesh(deckGeo, capMat);
-      deck.position.set(0, 11.4, 0);
+      deck.position.set(0, 11.8, 0);
       aq.add(deck);
+
+      // 2 cascading golden sand-falls pouring off cracks in each ruined aqueduct!
+      for (const sx of [-8.4, 4.2]) {
+        const sfMat = new THREE.MeshBasicMaterial({
+          color: 0xf6cf95,
+          transparent: true,
+          opacity: 0.4,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        this.disposables.push(sfMat);
+        const fall = new THREE.Mesh(sandFallGeo, sfMat);
+        fall.position.set(sx, 5.6, 1.55);
+        aq.add(fall);
+        this.sandFalls.push(fall);
+
+        const mistMat = new THREE.MeshBasicMaterial({
+          color: 0xf6d5a2,
+          transparent: true,
+          opacity: 0.24,
+          depthWrite: false,
+        });
+        this.disposables.push(mistMat);
+        const mist = new THREE.Mesh(mistGeo, mistMat);
+        mist.scale.set(1.5, 0.45, 1.2);
+        mist.position.set(sx, 0.4, 1.65);
+        aq.add(mist);
+      }
+
       this.scene.add(aq);
     };
-    buildAqueduct(68, Math.PI * 0.44);
-    buildAqueduct(-68, -Math.PI * 0.44);
+    buildAqueduct(72, Math.PI * 0.44);
+    buildAqueduct(-72, -Math.PI * 0.44);
+
+    // 3b. Colossal Half-Buried Desert Guardian Statues rising obliquely out of the dunes!
+    const buildColossalStatue = (x: number, z: number, rotY: number, tiltZ: number): void => {
+      const statue = new THREE.Group();
+      statue.position.set(x, -0.8, z);
+      statue.rotation.set(0.18, rotY, tiltZ);
+      statue.scale.setScalar(1.35);
+
+      const shoulder = new THREE.Mesh(new THREE.BoxGeometry(10.5, 4.2, 4.5), stoneMat);
+      shoulder.position.y = 1.4;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(3.8, 4.8, 4.0), capMat);
+      head.position.y = 5.6;
+      const nemes = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.8, 5.6, 6), stoneMat);
+      nemes.position.set(0, 5.4, -0.5);
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(1.8, 4.2, 6), goldMat);
+      crown.position.set(0, 9.6, 0.2);
+      const browBand = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.65, 4.2), goldMat);
+      browBand.position.set(0, 7.1, 0.05);
+
+      statue.add(shoulder, head, nemes, crown, browBand);
+      this.scene.add(statue);
+    };
+    buildColossalStatue(-62, 42, 0.85, -0.22);
+    buildColossalStatue(56, -58, -0.75, 0.18);
 
     // 4. Perimeter Foothills: outer desert palms, dry scrub bushes & sandstone boulders
     const trunkMat = new THREE.MeshStandardMaterial({

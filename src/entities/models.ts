@@ -1,6 +1,4 @@
 import * as THREE from 'three';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   getBronzeArmorTexture,
   getChitinTexture,
@@ -8,22 +6,26 @@ import {
   getRangerClothTexture,
   getViperScaleTexture,
 } from '../game/charTextures';
-import {
-  DRACO_DECODER_PATH,
-  ENEMY_CONFIGS,
-  HERO_MODEL_URL,
-  PALETTE,
-} from '../game/constants';
+import { ENEMY_CONFIGS, PALETTE } from '../game/constants';
 import {
   getContactShadowTexture,
   getGlowSpriteTexture,
 } from '../game/textures';
 import type { EnemyKind } from '../game/types';
+import {
+  cloneSkinnedTemplate,
+  getCachedTemplate,
+  loadGlbTemplate,
+  type CachedGlbTemplate,
+  type HumanoidModelKey,
+} from './glbCache';
 
 export interface CharacterRig {
   root: THREE.Group;
   updateAnim: (moveSpeed: number, dt: number, attackPulse?: number) => void;
   setHitFlash: (active: boolean) => void;
+  setAimYawOffset?: (deltaYaw: number) => void;
+  triggerAttack?: () => void;
   dispose: () => void;
 }
 
@@ -671,111 +673,448 @@ export function buildDuneRangerRig(): CharacterRig {
 }
 
 /**
- * Loads custom user-supplied GLB hero model (`public/assets/models/desert-warrior.glb`)
- * with Draco decompression and AnimationMixer clip matching if present.
+ * Instantiates a cached CC0 KayKit rigged .glb character with skeletal AnimationMixer,
+ * desert-fantasy bone props (Sun-Bow + flowing scarf on Hero, Scimitar on Raider,
+ * Tower Shield & Morningstar on Juggernaut, Staff + Wisp on Acolyte, Crown + Twin
+ * Greataxes + Runic Rings on Pharaoh Warlord), and independent upper-spine aim twist.
  */
-export async function loadHeroGlbModel(
-  url = HERO_MODEL_URL,
-): Promise<CharacterRig | null> {
-  try {
-    const res = await fetch(url, { method: 'HEAD' });
-    if (!res.ok) return null;
-    const contentType = res.headers.get('content-type') ?? '';
-    if (contentType.includes('text/html')) return null;
+function instantiateKaykitRig(
+  key: HumanoidModelKey,
+  template: CachedGlbTemplate,
+): CharacterRig {
+  const root = new THREE.Group();
+  const model = cloneSkinnedTemplate(template);
 
-    const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath(DRACO_DECODER_PATH);
-    const gltfLoader = new GLTFLoader();
-    gltfLoader.setDRACOLoader(dracoLoader);
+  // Target heights tuned so silhouettes read clearly from top-down camera
+  const targetHeight =
+    key === 'warlord'
+      ? 3.35
+      : key === 'juggernaut'
+        ? 2.35
+        : key === 'hero'
+          ? 2.0
+          : 1.95;
 
-    const gltf = await gltfLoader.loadAsync(url);
-    dracoLoader.dispose();
+  const box = new THREE.Box3().setFromObject(model);
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  const scale = targetHeight / Math.max(size.y, 0.01);
+  model.scale.setScalar(scale);
 
-    const root = new THREE.Group();
-    const model = gltf.scene;
+  const scaledBox = new THREE.Box3().setFromObject(model);
+  model.position.y -= scaledBox.min.y;
+  root.add(model);
 
-    const box = new THREE.Box3().setFromObject(model);
-    const size = new THREE.Vector3();
-    box.getSize(size);
-    const maxDim = Math.max(size.y, size.x, size.z, 0.01);
-    const scale = 1.85 / maxDim;
-    model.scale.setScalar(scale);
-
-    const scaledBox = new THREE.Box3().setFromObject(model);
-    model.position.y -= scaledBox.min.y;
-    root.add(model);
-    addContactShadow(root, 0.8);
-    enableShadows(root);
-
-    const flashRecords = collectFlashRecords(root);
-
-    let mixer: THREE.AnimationMixer | null = null;
-    let idleAction: THREE.AnimationAction | null = null;
-    let runAction: THREE.AnimationAction | null = null;
-    let attackAction: THREE.AnimationAction | null = null;
-    let currentState: 'idle' | 'run' = 'idle';
-
-    if (gltf.animations.length > 0) {
-      mixer = new THREE.AnimationMixer(model);
-      const findClip = (pattern: RegExp): THREE.AnimationClip | undefined =>
-        gltf.animations.find((c) => pattern.test(c.name));
-
-      const idleClip = findClip(/idle|stand|breath/i) ?? gltf.animations[0];
-      const runClip = findClip(/run|walk|sprint|move/i);
-      const attackClip = findClip(/attack|shoot|bow|fire|slash/i);
-
-      if (idleClip) {
-        idleAction = mixer.clipAction(idleClip);
-        idleAction.play();
+  // Desert Golden Hour tinting & subtle polish
+  const tintMap: Record<HumanoidModelKey, number | null> = {
+    hero: 0xffe4cf,
+    raider: 0xd6c4ea,
+    juggernaut: 0xe8c49a,
+    acolyte: 0xb6d6f5,
+    warlord: 0xffd1b8,
+  };
+  const tintHex = tintMap[key];
+  if (tintHex !== null) {
+    const tintColor = new THREE.Color(tintHex);
+    model.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        const mats = Array.isArray(child.material)
+          ? child.material
+          : [child.material];
+        for (const m of mats) {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            m.color.multiply(tintColor);
+            m.roughness = Math.min(0.85, Math.max(0.42, m.roughness));
+          }
+        }
       }
-      if (runClip) runAction = mixer.clipAction(runClip);
-      if (attackClip) {
-        attackAction = mixer.clipAction(attackClip);
-        attackAction.setLoop(THREE.LoopOnce, 1);
-      }
+    });
+  }
+
+  // Locate real KayKit skeleton bones for weapon/prop attachment & upper-body aiming
+  const handLeft = model.getObjectByName('handslot.l') ?? model.getObjectByName('hand.l');
+  const handRight = model.getObjectByName('handslot.r') ?? model.getObjectByName('hand.r');
+  const chestBone = model.getObjectByName('chest');
+  const spineBone = model.getObjectByName('spine');
+  const headBone = model.getObjectByName('head');
+
+  const extraDisposables: THREE.Material[] = [];
+  const scarfSegments: THREE.Group[] = [];
+  let warlordRing1: THREE.Mesh | null = null;
+  let warlordRing2: THREE.Mesh | null = null;
+  let acolyteWisp: THREE.Sprite | null = null;
+  let heroBowGlow: THREE.Sprite | null = null;
+
+  // Attach bespoke Desert Fantasy props directly onto the real skeleton bones!
+  if (key === 'hero') {
+    const bronzeMat = makeMat(PALETTE.playerBronze, { roughness: 0.32, metalness: 0.55 });
+    const stringMat = makeMat(0xfff1c9, { emissive: 0xffc864, emissiveIntensity: 0.85 });
+    const crimsonMat = makeMat(0xffffff, {
+      map: getRangerClothTexture(),
+      roughness: 0.72,
+      side: THREE.DoubleSide,
+    });
+    const goldMat = makeMat(PALETTE.goldPickup, {
+      emissive: 0xd99b26,
+      emissiveIntensity: 0.65,
+      roughness: 0.28,
+      metalness: 0.45,
+    });
+
+    if (handLeft) {
+      const bow = new THREE.Group();
+      const bowCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, -0.68, -0.05),
+        new THREE.Vector3(0, -0.5, 0.2),
+        new THREE.Vector3(0, 0, 0.24),
+        new THREE.Vector3(0, 0.5, 0.2),
+        new THREE.Vector3(0, 0.68, -0.05),
+      ]);
+      const limbs = new THREE.Mesh(
+        new THREE.TubeGeometry(bowCurve, 20, 0.04, 8, false),
+        bronzeMat,
+      );
+      const str = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.012, 0.012, 1.32, 6),
+        stringMat,
+      );
+      str.position.z = -0.05;
+      const bowGlowMat = new THREE.SpriteMaterial({
+        map: getGlowSpriteTexture(),
+        color: 0xffd27a,
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      extraDisposables.push(bowGlowMat);
+      heroBowGlow = new THREE.Sprite(bowGlowMat);
+      heroBowGlow.position.set(0, 0, 0.24);
+      heroBowGlow.scale.set(1.1, 1.1, 1);
+      bow.add(limbs, str, heroBowGlow);
+      bow.rotation.set(0.2, 0, 0);
+      handLeft.add(bow);
     }
 
-    let lastAttackPulse = 0;
-
-    return {
-      root,
-      updateAnim(moveSpeed: number, dt: number, attackPulse = 0): void {
-        if (mixer) {
-          const nextState = moveSpeed > 0.25 ? 'run' : 'idle';
-          if (nextState !== currentState && runAction && idleAction) {
-            currentState = nextState;
-            if (nextState === 'run') {
-              runAction.reset().fadeIn(0.15).play();
-              idleAction.fadeOut(0.15);
-            } else {
-              idleAction.reset().fadeIn(0.15).play();
-              runAction.fadeOut(0.15);
-            }
-          }
-          if (attackAction && attackPulse > 0.8 && lastAttackPulse <= 0.8) {
-            attackAction.reset().play();
-          }
-          lastAttackPulse = attackPulse;
-          mixer.update(dt);
+    // Flowing 6-segment Journey-style crimson & gold desert scarf anchored on chest bone!
+    if (chestBone) {
+      let scarfParent: THREE.Object3D = chestBone;
+      for (let i = 0; i < 6; i++) {
+        const segPivot = new THREE.Group();
+        if (i === 0) {
+          segPivot.position.set(0.12, 0.36, -0.26);
         } else {
-          const t = performance.now() * 0.01;
-          model.position.y = moveSpeed > 0.25 ? Math.abs(Math.sin(t)) * 0.1 : 0;
+          segPivot.position.set(0, -0.02, -0.28);
         }
-      },
-      setHitFlash(active: boolean): void {
-        applyFlash(flashRecords, active, PALETTE.player);
-      },
-      dispose(): void {
-        mixer?.stopAllAction();
-        disposeObjectTree(root);
-      },
+        const width = 0.24 - i * 0.018;
+        const segMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(width, 0.04, 0.3),
+          i === 5 || i === 2 ? goldMat : crimsonMat,
+        );
+        segMesh.position.z = -0.14;
+        segPivot.add(segMesh);
+        scarfParent.add(segPivot);
+        scarfSegments.push(segPivot);
+        scarfParent = segPivot;
+      }
+    }
+  } else if (key === 'raider' && handRight) {
+    const scimitar = new THREE.Mesh(
+      createScimitarGeometry(),
+      makeMat(0xe2b661, { roughness: 0.3, metalness: 0.55 }),
+    );
+    scimitar.scale.setScalar(1.25);
+    scimitar.rotation.set(Math.PI * 0.45, 0, 0);
+    scimitar.position.set(0, 0.1, 0.42);
+    handRight.add(scimitar);
+  } else if (key === 'juggernaut') {
+    const bronzeMat = makeMat(0xffffff, {
+      map: getBronzeArmorTexture(),
+      roughness: 0.36,
+      metalness: 0.52,
+    });
+    const goldMat = makeMat(PALETTE.goldPickup, {
+      emissive: 0xa6701c,
+      emissiveIntensity: 0.25,
+      roughness: 0.3,
+      metalness: 0.55,
+    });
+    if (handLeft) {
+      const shield = new THREE.Mesh(createTowerShieldGeometry(), bronzeMat);
+      shield.scale.setScalar(1.15);
+      shield.rotation.y = Math.PI * 0.35;
+      shield.position.set(-0.1, 0.1, 0.15);
+      handLeft.add(shield);
+    }
+    if (handRight) {
+      const mace = new THREE.Group();
+      const shaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.055, 0.055, 1.1, 8),
+        makeMat(0x3a2b25, { roughness: 0.65 }),
+      );
+      shaft.rotation.x = Math.PI * 0.48;
+      shaft.position.z = 0.42;
+      const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), goldMat);
+      head.position.z = 0.92;
+      mace.add(shaft, head);
+      handRight.add(mace);
+    }
+  } else if (key === 'acolyte' && handRight) {
+    const staff = new THREE.Group();
+    const trimMat = makeMat(0xe8bd66, { roughness: 0.32, metalness: 0.5 });
+    const orbMat = makeMat(0x9be2ff, {
+      emissive: 0x52b6eb,
+      emissiveIntensity: 1.0,
+      roughness: 0.18,
+    });
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.04, 1.9, 8),
+      trimMat,
+    );
+    shaft.rotation.x = Math.PI * 0.48;
+    shaft.position.z = 0.48;
+    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), orbMat);
+    crystal.position.z = 1.48;
+    const wispMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: 0x72d1ff,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    extraDisposables.push(wispMat);
+    acolyteWisp = new THREE.Sprite(wispMat);
+    acolyteWisp.position.z = 1.48;
+    acolyteWisp.scale.set(1.4, 1.4, 1);
+    staff.add(shaft, crystal, acolyteWisp);
+    handRight.add(staff);
+  } else if (key === 'warlord') {
+    const goldMat = makeMat(PALETTE.goldPickup, {
+      roughness: 0.28,
+      metalness: 0.58,
+      emissive: 0xc28b28,
+      emissiveIntensity: 0.32,
+    });
+    const darkMat = makeMat(0x2e1724, { roughness: 0.72 });
+    const axeGeo = createAxeBladeGeometry();
+
+    if (headBone) {
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.48, 6), goldMat);
+      crown.position.y = 0.52;
+      headBone.add(crown);
+    }
+
+    const mountAxe = (slot: THREE.Object3D | undefined, side: number): void => {
+      if (!slot) return;
+      const axe = new THREE.Group();
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.055, 0.055, 1.5, 8),
+        darkMat,
+      );
+      pole.rotation.x = Math.PI * 0.48;
+      pole.position.z = 0.48;
+      const blade = new THREE.Mesh(axeGeo, goldMat);
+      blade.scale.setScalar(0.95);
+      blade.rotation.y = side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      blade.position.z = 1.05;
+      axe.add(pole, blade);
+      slot.add(axe);
     };
-  } catch {
-    return null;
+    mountAxe(handLeft, -1);
+    mountAxe(handRight, 1);
+
+    // Orbiting golden runic rings + sun-wisps encircling the Pharaoh Warlord
+    const ringMat = makeMat(PALETTE.goldPickup, {
+      emissive: 0xe6a83a,
+      emissiveIntensity: 0.78,
+      roughness: 0.28,
+    });
+    warlordRing1 = new THREE.Mesh(
+      new THREE.TorusGeometry(1.62, 0.075, 10, 32),
+      ringMat,
+    );
+    warlordRing1.rotation.x = Math.PI / 2;
+    warlordRing1.position.y = 1.75;
+    warlordRing2 = new THREE.Mesh(
+      new THREE.TorusGeometry(1.32, 0.065, 10, 28),
+      ringMat,
+    );
+    warlordRing2.rotation.x = Math.PI / 2.6;
+    warlordRing2.position.y = 2.35;
+
+    const wispMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: 0xffce6b,
+      transparent: true,
+      opacity: 0.8,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    extraDisposables.push(wispMat);
+    for (const sx of [-1.62, 1.62]) {
+      const wisp = new THREE.Sprite(wispMat);
+      wisp.position.set(sx, 0, 0);
+      wisp.scale.set(1.4, 1.4, 1);
+      warlordRing1.add(wisp);
+    }
+    root.add(warlordRing1, warlordRing2);
   }
+
+  const shadowRadius =
+    key === 'warlord'
+      ? 1.65
+      : key === 'juggernaut'
+        ? 1.15
+        : key === 'hero'
+          ? 0.85
+          : 0.78;
+  addContactShadow(root, shadowRadius);
+  enableShadows(root);
+
+  const flashRecords = collectFlashRecords(root);
+  const flashColor =
+    key === 'hero' ? PALETTE.player : ENEMY_CONFIGS[key].color;
+
+  // Wire skeletal AnimationMixer
+  const mixer = new THREE.AnimationMixer(model);
+  const clips = template.animations;
+  const findClip = (pattern: RegExp): THREE.AnimationClip | undefined =>
+    clips.find((c) => pattern.test(c.name));
+
+  const idleClip = findClip(/^Idle$/i) ?? clips[0];
+  const runClip = findClip(/Running_A|Running_B|Walking_A/i) ?? idleClip;
+  const attackClip =
+    findClip(/2H_Ranged_Shoot|1H_Ranged_Shoot|Spellcast_Shoot|2H_Melee_Attack_Spin|1H_Melee_Attack/i) ??
+    undefined;
+
+  const idleAction = idleClip ? mixer.clipAction(idleClip) : null;
+  const runAction = runClip ? mixer.clipAction(runClip) : null;
+  const attackAction = attackClip ? mixer.clipAction(attackClip) : null;
+
+  idleAction?.play();
+  if (attackAction) {
+    attackAction.setLoop(THREE.LoopOnce, 1);
+    attackAction.clampWhenFinished = false;
+  }
+
+  let currentLocomotion: 'idle' | 'run' = 'idle';
+  let lastAttackPulse = 0;
+  let aimYawOffset = 0;
+  let scarfPhase = 0;
+
+  return {
+    root,
+    setAimYawOffset(deltaYaw: number): void {
+      aimYawOffset = Math.max(-1.35, Math.min(1.35, deltaYaw));
+    },
+    triggerAttack(): void {
+      if (attackAction) {
+        attackAction.reset().setEffectiveWeight(1).fadeIn(0.06).play();
+      }
+    },
+    updateAnim(moveSpeed: number, dt: number, attackPulse = 0): void {
+      const moving = moveSpeed > 0.35;
+      const nextLocomotion = moving ? 'run' : 'idle';
+
+      if (nextLocomotion !== currentLocomotion && runAction && idleAction) {
+        currentLocomotion = nextLocomotion;
+        if (nextLocomotion === 'run') {
+          runAction.reset().fadeIn(0.14).play();
+          idleAction.fadeOut(0.14);
+        } else {
+          idleAction.reset().fadeIn(0.14).play();
+          runAction.fadeOut(0.14);
+        }
+      }
+
+      if (runAction && moving) {
+        runAction.timeScale = Math.min(1.65, Math.max(0.75, moveSpeed / 5.2));
+      }
+
+      if (attackAction && attackPulse > 0.78 && lastAttackPulse <= 0.78) {
+        attackAction.reset().setEffectiveWeight(0.95).play();
+      }
+      lastAttackPulse = attackPulse;
+
+      mixer.update(dt);
+
+      // Apply independent upper-body aim twist AFTER mixer.update so legs keep running cleanly!
+      if (Math.abs(aimYawOffset) > 0.01) {
+        if (spineBone) spineBone.rotation.y += aimYawOffset * 0.45;
+        if (chestBone) chestBone.rotation.y += aimYawOffset * 0.55;
+      }
+
+      // Secondary motion on attached desert props
+      if (scarfSegments.length > 0) {
+        scarfPhase += dt * (moving ? 11.5 : 3.2);
+        const flow = moving ? 1.0 : 0.35;
+        scarfSegments.forEach((seg, idx) => {
+          const waveY =
+            Math.sin(scarfPhase * 0.85 - idx * 0.75) *
+            (0.14 + idx * 0.035) *
+            flow;
+          const waveX =
+            Math.cos(scarfPhase * 0.7 - idx * 0.65) * 0.11 * flow;
+          const basePitch =
+            idx === 0 ? (moving ? -0.15 : -0.62) : moving ? 0.02 : -0.1;
+          seg.rotation.x = basePitch + waveX;
+          seg.rotation.y = waveY;
+        });
+      }
+      if (heroBowGlow) {
+        heroBowGlow.scale.setScalar(0.95 + Math.min(1, attackPulse) * 0.65);
+      }
+      if (acolyteWisp) {
+        acolyteWisp.scale.setScalar(1.25 + Math.sin(performance.now() * 0.008) * 0.22);
+      }
+      if (warlordRing1 && warlordRing2) {
+        warlordRing1.rotation.z += dt * 1.4;
+        warlordRing2.rotation.z -= dt * 2.1;
+        warlordRing2.rotation.y += dt * 1.2;
+      }
+    },
+    setHitFlash(active: boolean): void {
+      applyFlash(flashRecords, active, flashColor);
+    },
+    dispose(): void {
+      mixer.stopAllAction();
+      for (const m of extraDisposables) m.dispose();
+      disposeObjectTree(root);
+    },
+  };
 }
 
+/**
+ * Loads the CC0 KayKit Dune Ranger hero GLB (or user drop-in override at
+ * `public/assets/models/desert-warrior.glb`) with cached cloning.
+ */
+export async function loadHeroGlbModel(): Promise<CharacterRig | null> {
+  const template = await loadGlbTemplate('hero');
+  if (!template) return null;
+  return instantiateKaykitRig('hero', template);
+}
+
+/**
+ * Builds the enemy rig for any of the 7 desert enemies:
+ * - Humanoids (`raider`, `juggernaut`, `acolyte`, `warlord`) instantiate the
+ *   preloaded CC0 KayKit skeletal `.glb` via SkeletonUtils (instant clone!).
+ * - Desert beasts (`jackal`, `viper`, `scorpion`) use our smooth sculpted
+ *   organic procedural rigs.
+ */
 export function buildEnemyRig(kind: EnemyKind): CharacterRig {
+  if (
+    kind === 'raider' ||
+    kind === 'juggernaut' ||
+    kind === 'acolyte' ||
+    kind === 'warlord'
+  ) {
+    const cached = getCachedTemplate(kind);
+    if (cached) {
+      return instantiateKaykitRig(kind, cached);
+    }
+  }
+
   const cfg = ENEMY_CONFIGS[kind];
   const baseColor = cfg.color;
   let rig: CharacterRig;

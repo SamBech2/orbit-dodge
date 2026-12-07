@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getRuneCircleTexture } from '../game/charTextures';
 import {
+  computeObstacleAvoidanceSteer,
   getOasisSpeedMultiplier,
   intersectsArenaStatics,
   resolveArenaStaticCollisions,
@@ -15,6 +16,20 @@ import {
 import type { EnemyKind } from '../game/types';
 import { buildEnemyRig, type CharacterRig } from './models';
 
+function lerpAngle(from: number, to: number, alpha: number): number {
+  let diff = to - from;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return from + diff * alpha;
+}
+
+export interface EnemyUpdateCallbacks {
+  onAcolyteFire?: () => void;
+  onBossMaterialize?: () => void;
+  onWarlordSlam?: (x: number, z: number, radius: number) => void;
+  onWarlordSummon?: (x: number, z: number) => void;
+}
+
 export interface EnemyEntity {
   id: number;
   kind: EnemyKind;
@@ -23,6 +38,7 @@ export interface EnemyEntity {
   z: number;
   vx: number;
   vz: number;
+  facingAngle: number;
   radius: number;
   speed: number;
   hp: number;
@@ -35,14 +51,19 @@ export interface EnemyEntity {
   popScale: number;
   shieldHitCooldown: number;
   behaviorPhase: number;
+  // Lunge / Shield-Bash Charge / Telegraph state
   lungeTimer: number;
   lungeCooldown: number;
-  // Acolyte ranged telegraph state
   attackCooldown: number;
   telegraphTimer: number;
+  telegraphDuration: number;
   aimDirX: number;
   aimDirZ: number;
   aimLine: THREE.Mesh | null;
+  // Pharaoh Warlord radial axe-slam & 50% HP summon state
+  slamCircle: THREE.Mesh | null;
+  slamFill: THREE.Mesh | null;
+  summonTriggered: boolean;
   // Diegetic world-space HP bar for tough enemies (scorpion, juggernaut, warlord)
   hpBarGroup: THREE.Group | null;
   hpBarFill: THREE.Mesh | null;
@@ -107,6 +128,8 @@ export class EnemyManager {
   private readonly acolyteShotGeo: THREE.OctahedronGeometry;
   private readonly acolyteShotMat: THREE.MeshStandardMaterial;
   private readonly aimLineGeo: THREE.PlaneGeometry;
+  private readonly slamRingGeo: THREE.RingGeometry;
+  private readonly slamFillGeo: THREE.CircleGeometry;
   private readonly hpBgGeo: THREE.PlaneGeometry;
   private readonly hpFillGeo: THREE.PlaneGeometry;
   private readonly hpBgMat: THREE.MeshBasicMaterial;
@@ -131,7 +154,9 @@ export class EnemyManager {
       roughness: 0.25,
       metalness: 0.1,
     });
-    this.aimLineGeo = new THREE.PlaneGeometry(0.15, 1);
+    this.aimLineGeo = new THREE.PlaneGeometry(0.18, 1);
+    this.slamRingGeo = new THREE.RingGeometry(0.88, 1.0, 40);
+    this.slamFillGeo = new THREE.CircleGeometry(1.0, 36);
     this.hpBgGeo = new THREE.PlaneGeometry(1.5, 0.22);
     this.hpFillGeo = new THREE.PlaneGeometry(1.4, 0.14);
     this.hpBgMat = new THREE.MeshBasicMaterial({
@@ -429,14 +454,96 @@ export class EnemyManager {
     this.enemyProjectiles.splice(index, 1);
   }
 
+  /**
+   * Summons a flanking pack around a world coordinate (used by Pharaoh Warlord at 50% HP).
+   */
+  public queuePackAt(
+    kind: EnemyKind,
+    wave: number,
+    cx: number,
+    cz: number,
+    count: number,
+  ): void {
+    const runeTex = getRuneCircleTexture();
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+      let sx = cx + Math.cos(a) * 3.8;
+      let sz = cz + Math.sin(a) * 3.8;
+      const clampedDist = Math.hypot(sx, sz);
+      if (clampedDist > ARENA_RADIUS - 2.5) {
+        sx = (sx / clampedDist) * (ARENA_RADIUS - 2.5);
+        sz = (sz / clampedDist) * (ARENA_RADIUS - 2.5);
+      }
+
+      const runeMat = new THREE.MeshBasicMaterial({
+        map: runeTex,
+        color: PALETTE.goldPickup,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const runeMesh = new THREE.Mesh(this.runePlaneGeo, runeMat);
+      runeMesh.rotation.x = -Math.PI / 2;
+      runeMesh.position.set(sx, 0.045, sz);
+      runeMesh.scale.setScalar(0.25);
+      this.scene.add(runeMesh);
+
+      const outerSealMat = new THREE.MeshBasicMaterial({
+        map: runeTex,
+        color: PALETTE.spawnWarning,
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const outerSeal = new THREE.Mesh(this.runePlaneGeo, outerSealMat);
+      outerSeal.rotation.x = -Math.PI / 2;
+      outerSeal.position.set(sx, 0.04, sz);
+      outerSeal.scale.setScalar(1.1);
+      this.scene.add(outerSeal);
+
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: PALETTE.goldPickup,
+        transparent: true,
+        opacity: 0.08,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const beamMesh = new THREE.Mesh(this.beamGeo, beamMat);
+      beamMesh.scale.set(0.65, 0.85, 0.65);
+      beamMesh.position.set(sx, 4.25 * 0.85, sz);
+      this.scene.add(beamMesh);
+
+      const dur = 0.95 + i * 0.1;
+      this.pendingSpawns.push({
+        kind,
+        wave,
+        x: sx,
+        z: sz,
+        timer: dur,
+        duration: dur,
+        isBoss: false,
+        runeMesh,
+        runeMat,
+        outerSeal,
+        outerSealMat,
+        beamMesh,
+        beamMat,
+      });
+    }
+  }
+
   public update(
     playerX: number,
     playerZ: number,
     beaconConverge: boolean,
     dt: number,
     cameraQuat?: THREE.Quaternion,
-    onAcolyteFire?: () => void,
-    onBossMaterialize?: () => void,
+    callbacks?: EnemyUpdateCallbacks,
   ): void {
     // 1. Update dramatic telegraphed summoning circles & beams
     for (let i = this.pendingSpawns.length - 1; i >= 0; i--) {
@@ -474,7 +581,7 @@ export class EnemyManager {
         );
         this.materializeEnemy(p.kind, p.wave, p.x, p.z);
         if (p.isBoss) {
-          onBossMaterialize?.();
+          callbacks?.onBossMaterialize?.();
         }
       }
     }
@@ -494,6 +601,8 @@ export class EnemyManager {
 
       let targetVx = dirX * e.speed * convergeBoost;
       let targetVz = dirZ * e.speed * convergeBoost;
+      let applyObstacleSteer = true;
+      let faceAimDir = false;
 
       if (e.kind === 'viper') {
         const waveSide = Math.sin(e.behaviorPhase * 5.2) * 0.72;
@@ -502,27 +611,82 @@ export class EnemyManager {
         targetVx = (dirX + perpX * waveSide) * e.speed * convergeBoost;
         targetVz = (dirZ + perpZ * waveSide) * e.speed * convergeBoost;
       } else if (e.kind === 'scorpion') {
-        if (e.lungeTimer > 0) {
+        // Telegraphed crimson lunge stripe -> rapid forward dash
+        if (e.telegraphTimer > 0) {
+          e.telegraphTimer -= dt;
+          targetVx = 0;
+          targetVz = 0;
+          applyObstacleSteer = false;
+          faceAimDir = true;
+          this.updateTelegraphStripe(e, 7.2, 1.35);
+          if (e.telegraphTimer <= 0) {
+            e.lungeTimer = 0.42;
+            e.lungeCooldown = 3.2;
+            e.popScale = 1.24;
+            if (e.aimLine) e.aimLine.visible = false;
+            this.spawnImpactRing(e.x, e.z, 0xff4d4d, 1.8);
+          }
+        } else if (e.lungeTimer > 0) {
           e.lungeTimer -= dt;
-          targetVx = dirX * e.speed * 2.15;
-          targetVz = dirZ * e.speed * 2.15;
+          applyObstacleSteer = false;
+          faceAimDir = true;
+          targetVx = e.aimDirX * e.speed * 2.4;
+          targetVz = e.aimDirZ * e.speed * 2.4;
         } else {
           e.lungeCooldown -= dt;
-          if (e.lungeCooldown <= 0 && dist < 6.8 && dist > 2.2) {
-            e.lungeTimer = 0.38;
-            e.lungeCooldown = 2.8;
-            e.popScale = 1.2;
+          if (e.lungeCooldown <= 0 && dist < 7.8 && dist > 2.2) {
+            e.telegraphDuration = 0.55;
+            e.telegraphTimer = 0.55;
+            e.aimDirX = dirX;
+            e.aimDirZ = dirZ;
+            if (e.aimLine) e.aimLine.visible = true;
+          }
+        }
+      } else if (e.kind === 'juggernaut') {
+        // Telegraphed golden shield-bash charge
+        if (e.telegraphTimer > 0) {
+          e.telegraphTimer -= dt;
+          targetVx = 0;
+          targetVz = 0;
+          applyObstacleSteer = false;
+          faceAimDir = true;
+          this.updateTelegraphStripe(e, 8.5, 2.2);
+          if (e.telegraphTimer <= 0) {
+            e.lungeTimer = 0.52;
+            e.attackCooldown = 4.6;
+            e.popScale = 1.25;
+            e.rig.triggerAttack?.();
+            if (e.aimLine) e.aimLine.visible = false;
+            this.spawnImpactRing(e.x, e.z, PALETTE.goldPickup, 2.4);
+          }
+        } else if (e.lungeTimer > 0) {
+          e.lungeTimer -= dt;
+          applyObstacleSteer = false;
+          faceAimDir = true;
+          targetVx = e.aimDirX * e.speed * 2.75;
+          targetVz = e.aimDirZ * e.speed * 2.75;
+        } else {
+          e.attackCooldown -= dt;
+          if (e.attackCooldown <= 0 && dist < 10.5 && dist > 2.4) {
+            e.telegraphDuration = 0.65;
+            e.telegraphTimer = 0.65;
+            e.aimDirX = dirX;
+            e.aimDirZ = dirZ;
+            if (e.aimLine) e.aimLine.visible = true;
           }
         }
       } else if (e.kind === 'acolyte') {
         if (e.telegraphTimer > 0) {
           targetVx = 0;
           targetVz = 0;
+          applyObstacleSteer = false;
+          faceAimDir = true;
           e.telegraphTimer -= dt;
-          this.updateAcolyteLine(e, dist);
+          this.updateTelegraphStripe(e, Math.min(18, Math.max(4, dist + 2)), 1.0);
           if (e.telegraphTimer <= 0) {
+            e.rig.triggerAttack?.();
             this.fireAcolyteShot(e);
-            onAcolyteFire?.();
+            callbacks?.onAcolyteFire?.();
             e.attackCooldown = 3.1;
             if (e.aimLine) e.aimLine.visible = false;
           }
@@ -536,16 +700,85 @@ export class EnemyManager {
           }
           e.attackCooldown -= dt;
           if (e.attackCooldown <= 0 && dist < 17) {
+            e.telegraphDuration = 1.05;
             e.telegraphTimer = 1.05;
             e.aimDirX = dirX;
             e.aimDirZ = dirZ;
             if (e.aimLine) e.aimLine.visible = true;
           }
         }
+      } else if (e.kind === 'warlord') {
+        // Phase 2 trigger at 50% HP: summon a flanking pack of Dune Jackals
+        if (!e.summonTriggered && e.hp <= e.maxHp * 0.5) {
+          e.summonTriggered = true;
+          e.popScale = 1.32;
+          this.spawnImpactRing(e.x, e.z, PALETTE.goldPickup, 6.2);
+          callbacks?.onWarlordSummon?.(e.x, e.z);
+        }
+
+        // Periodic telegraphed radial axe-slam shockwave
+        const slamRadius = 6.8;
+        if (e.telegraphTimer > 0) {
+          e.telegraphTimer -= dt;
+          targetVx = 0;
+          targetVz = 0;
+          applyObstacleSteer = false;
+          const progress = Math.min(
+            1,
+            1 - e.telegraphTimer / Math.max(0.01, e.telegraphDuration),
+          );
+          if (e.slamCircle && e.slamFill) {
+            e.slamCircle.visible = true;
+            e.slamFill.visible = true;
+            e.slamCircle.position.set(e.x, 0.08, e.z);
+            e.slamFill.position.set(e.x, 0.07, e.z);
+            e.slamCircle.scale.setScalar(slamRadius);
+            e.slamFill.scale.setScalar(Math.max(0.15, slamRadius * progress));
+          }
+          if (e.telegraphTimer <= 0) {
+            if (e.slamCircle) e.slamCircle.visible = false;
+            if (e.slamFill) e.slamFill.visible = false;
+            e.rig.triggerAttack?.();
+            e.popScale = 1.28;
+            e.attackCooldown = 6.2;
+            this.spawnImpactRing(e.x, e.z, 0xff5a54, slamRadius + 0.6);
+            this.spawnImpactRing(e.x, e.z, PALETTE.goldPickup, slamRadius * 0.72);
+            callbacks?.onWarlordSlam?.(e.x, e.z, slamRadius);
+          }
+        } else {
+          e.attackCooldown -= dt;
+          if (e.attackCooldown <= 0 && dist < 11.0) {
+            e.telegraphDuration = 1.15;
+            e.telegraphTimer = 1.15;
+            if (e.slamCircle) e.slamCircle.visible = true;
+            if (e.slamFill) e.slamFill.visible = true;
+          }
+        }
+      }
+
+      // Smart tangential obstacle-avoidance steering around walls, pillars & oasis palms
+      if (applyObstacleSteer) {
+        const targetMag = Math.hypot(targetVx, targetVz);
+        if (targetMag > 0.1) {
+          const steer = computeObstacleAvoidanceSteer(
+            e.x,
+            e.z,
+            targetVx / targetMag,
+            targetVz / targetMag,
+            e.radius,
+          );
+          if (steer.x !== 0 || steer.z !== 0) {
+            const bx = targetVx / targetMag + steer.x;
+            const bz = targetVz / targetMag + steer.z;
+            const bLen = Math.hypot(bx, bz) || 1;
+            targetVx = (bx / bLen) * targetMag;
+            targetVz = (bz / bLen) * targetMag;
+          }
+        }
       }
 
       const oasisMult = getOasisSpeedMultiplier(e.x, e.z);
-      const blend = 1 - Math.exp(-8 * dt);
+      const blend = 1 - Math.exp(-8.5 * dt);
       e.vx += (targetVx * oasisMult - e.vx) * blend;
       e.vz += (targetVz * oasisMult - e.vz) * blend;
 
@@ -586,11 +819,14 @@ export class EnemyManager {
       e.rig.root.position.set(e.x, 0, e.z);
 
       const moveSpeed = Math.hypot(e.vx, e.vz);
-      if (e.kind === 'acolyte' && e.telegraphTimer > 0) {
-        e.rig.root.rotation.y = Math.atan2(e.aimDirX, e.aimDirZ);
+      if (faceAimDir) {
+        const targetYaw = Math.atan2(e.aimDirX, e.aimDirZ);
+        e.facingAngle = lerpAngle(e.facingAngle, targetYaw, 1 - Math.exp(-16 * dt));
       } else if (moveSpeed > 0.25) {
-        e.rig.root.rotation.y = Math.atan2(e.vx, e.vz);
+        const targetYaw = Math.atan2(e.vx, e.vz);
+        e.facingAngle = lerpAngle(e.facingAngle, targetYaw, 1 - Math.exp(-12 * dt));
       }
+      e.rig.root.rotation.y = e.facingAngle;
 
       e.rig.updateAnim(moveSpeed, dt);
 
@@ -696,19 +932,61 @@ export class EnemyManager {
     rig.root.position.set(x, 0, z);
     this.scene.add(rig.root);
 
+    // Directional ground telegraph stripe for Acolyte, Scorpion & Juggernaut
     let aimLine: THREE.Mesh | null = null;
-    if (kind === 'acolyte') {
+    if (kind === 'acolyte' || kind === 'scorpion' || kind === 'juggernaut') {
+      const lineColor =
+        kind === 'acolyte'
+          ? PALETTE.enemyProjectile
+          : kind === 'scorpion'
+            ? 0xff4942
+            : PALETTE.goldPickup;
       const lineMat = new THREE.MeshBasicMaterial({
-        color: PALETTE.enemyProjectile,
+        color: lineColor,
         transparent: true,
-        opacity: 0.58,
+        opacity: 0.62,
+        blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
+        depthWrite: false,
       });
       aimLine = new THREE.Mesh(this.aimLineGeo, lineMat);
       aimLine.rotation.x = -Math.PI / 2;
       aimLine.position.y = 0.08;
       aimLine.visible = false;
       this.scene.add(aimLine);
+    }
+
+    // Radial axe-slam telegraph rings for Pharaoh Warlord
+    let slamCircle: THREE.Mesh | null = null;
+    let slamFill: THREE.Mesh | null = null;
+    if (kind === 'warlord') {
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xff5a52,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      slamCircle = new THREE.Mesh(this.slamRingGeo, ringMat);
+      slamCircle.rotation.x = -Math.PI / 2;
+      slamCircle.position.set(x, 0.08, z);
+      slamCircle.visible = false;
+      this.scene.add(slamCircle);
+
+      const fillMat = new THREE.MeshBasicMaterial({
+        color: 0xff8a47,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      slamFill = new THREE.Mesh(this.slamFillGeo, fillMat);
+      slamFill.rotation.x = -Math.PI / 2;
+      slamFill.position.set(x, 0.07, z);
+      slamFill.visible = false;
+      this.scene.add(slamFill);
     }
 
     // Diegetic HP bar above tough enemies (Scorpion, Juggernaut, Pharaoh Warlord)
@@ -751,6 +1029,7 @@ export class EnemyManager {
       z,
       vx: 0,
       vz: 0,
+      facingAngle: 0,
       radius: cfg.radius,
       speed: cfg.speed * speedScale,
       hp: maxHp,
@@ -765,25 +1044,37 @@ export class EnemyManager {
       behaviorPhase: Math.random() * Math.PI * 2,
       lungeTimer: 0,
       lungeCooldown: 1.8 + Math.random() * 1.2,
-      attackCooldown: 1.5 + Math.random() * 0.8,
+      attackCooldown:
+        kind === 'warlord'
+          ? 4.2
+          : kind === 'juggernaut'
+            ? 2.8 + Math.random() * 1.2
+            : 1.5 + Math.random() * 0.8,
       telegraphTimer: 0,
+      telegraphDuration: 1,
       aimDirX: 0,
       aimDirZ: 1,
       aimLine,
+      slamCircle,
+      slamFill,
+      summonTriggered: false,
       hpBarGroup,
       hpBarFill,
       hpBarHeight,
     });
   }
 
-  private updateAcolyteLine(e: EnemyEntity, playerDist: number): void {
+  private updateTelegraphStripe(
+    e: EnemyEntity,
+    length: number,
+    widthScale: number,
+  ): void {
     if (!e.aimLine) return;
-    const len = Math.min(18, Math.max(4, playerDist + 2));
-    e.aimLine.scale.set(1, len, 1);
+    e.aimLine.scale.set(widthScale, length, 1);
     e.aimLine.position.set(
-      e.x + e.aimDirX * (len * 0.5),
+      e.x + e.aimDirX * (length * 0.5),
       0.08,
-      e.z + e.aimDirZ * (len * 0.5),
+      e.z + e.aimDirZ * (length * 0.5),
     );
     e.aimLine.rotation.z = -Math.atan2(e.aimDirX, e.aimDirZ);
   }
@@ -835,6 +1126,14 @@ export class EnemyManager {
     if (enemy.aimLine) {
       this.scene.remove(enemy.aimLine);
       (enemy.aimLine.material as THREE.Material).dispose();
+    }
+    if (enemy.slamCircle) {
+      this.scene.remove(enemy.slamCircle);
+      (enemy.slamCircle.material as THREE.Material).dispose();
+    }
+    if (enemy.slamFill) {
+      this.scene.remove(enemy.slamFill);
+      (enemy.slamFill.material as THREE.Material).dispose();
     }
     if (enemy.hpBarGroup) {
       this.scene.remove(enemy.hpBarGroup);
