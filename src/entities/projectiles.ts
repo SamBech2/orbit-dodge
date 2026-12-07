@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { intersectsArenaStatics } from '../game/collision';
 import { ARENA_RADIUS, PALETTE } from '../game/constants';
+import { getGlowSpriteTexture } from '../game/textures';
 
 export interface Projectile {
   group: THREE.Group;
@@ -16,7 +17,7 @@ export interface Projectile {
 }
 
 /**
- * Fires glowing golden Sun-Arrows from the Dune Ranger's recurve Sun-Bow.
+ * Fires glowing golden Sun-Arrows with luminous ribbon trails from the Dune Ranger's Sun-Bow.
  */
 export class ProjectileManager {
   public readonly projectiles: Projectile[] = [];
@@ -30,37 +31,48 @@ export class ProjectileManager {
   private readonly tipMat: THREE.MeshStandardMaterial;
   private readonly fletchMat: THREE.MeshStandardMaterial;
   private readonly trailMat: THREE.MeshBasicMaterial;
+  private readonly glowMat: THREE.SpriteMaterial;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
-    this.shaftGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.78, 6);
-    this.tipGeo = new THREE.ConeGeometry(0.11, 0.28, 5);
-    this.fletchGeo = new THREE.ConeGeometry(0.095, 0.22, 4);
-    this.trailGeo = new THREE.ConeGeometry(0.11, 0.65, 6);
+    this.shaftGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.82, 6);
+    this.tipGeo = new THREE.ConeGeometry(0.115, 0.3, 5);
+    this.fletchGeo = new THREE.ConeGeometry(0.1, 0.24, 4);
+    this.trailGeo = new THREE.ConeGeometry(0.13, 1.35, 6);
 
     this.shaftMat = new THREE.MeshStandardMaterial({
-      color: 0xffe4a8,
+      color: 0xffeaad,
       emissive: 0xe6a83a,
-      emissiveIntensity: 0.45,
-      roughness: 0.35,
+      emissiveIntensity: 0.65,
+      roughness: 0.3,
     });
     this.tipMat = new THREE.MeshStandardMaterial({
       color: PALETTE.goldPickup,
       emissive: 0xffb347,
-      emissiveIntensity: 0.7,
-      roughness: 0.28,
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
       metalness: 0.3,
     });
     this.fletchMat = new THREE.MeshStandardMaterial({
       color: PALETTE.player,
       emissive: PALETTE.player,
-      emissiveIntensity: 0.3,
-      roughness: 0.6,
+      emissiveIntensity: 0.45,
+      roughness: 0.55,
     });
     this.trailMat = new THREE.MeshBasicMaterial({
-      color: 0xffd78a,
+      color: 0xffcf70,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.glowMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: 0xffc65c,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
   }
 
@@ -81,7 +93,7 @@ export class ProjectileManager {
   ): void {
     const baseAngle = Math.atan2(targetZ - originZ, targetX - originX);
     const spreadStep = 0.13;
-    const speed = 21.5;
+    const speed = 22;
 
     for (let i = 0; i < count; i++) {
       const offset = (i - (count - 1) / 2) * spreadStep;
@@ -95,18 +107,23 @@ export class ProjectileManager {
 
       const tip = new THREE.Mesh(this.tipGeo, this.tipMat);
       tip.rotation.x = Math.PI / 2;
-      tip.position.z = 0.48;
+      tip.position.z = 0.5;
       group.add(tip);
 
       const fletch = new THREE.Mesh(this.fletchGeo, this.fletchMat);
       fletch.rotation.x = Math.PI / 2;
-      fletch.position.z = -0.34;
+      fletch.position.z = -0.35;
       group.add(fletch);
 
       const trail = new THREE.Mesh(this.trailGeo, this.trailMat);
       trail.rotation.x = -Math.PI / 2;
-      trail.position.z = -0.68;
+      trail.position.z = -0.96;
       group.add(trail);
+
+      const glow = new THREE.Sprite(this.glowMat);
+      glow.position.z = 0.25;
+      glow.scale.set(1.05, 1.05, 1);
+      group.add(glow);
 
       group.position.set(originX, 0.96, originZ);
       group.rotation.y = Math.atan2(Math.cos(angle), Math.sin(angle));

@@ -46,7 +46,7 @@ export class CharacterShowcase {
     this.animBtn = this.requireEl('showcase-anim-btn') as HTMLButtonElement;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(PALETTE.backdrop);
+    this.scene.background = new THREE.Color(0x2a2130);
 
     this.camera = new THREE.PerspectiveCamera(40, 1.4, 0.1, 40);
     this.camera.position.set(0, 2.35, 5.1);
@@ -60,34 +60,40 @@ export class CharacterShowcase {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.12;
 
-    const hemi = new THREE.HemisphereLight(0xfffaf2, 0xd8cab6, 1.25);
+    const hemi = new THREE.HemisphereLight(0xb59ed6, 0xd49b6a, 1.05);
     this.scene.add(hemi);
 
-    const key = new THREE.DirectionalLight(0xfff3de, 1.3);
-    key.position.set(4, 8, 6);
+    const key = new THREE.DirectionalLight(0xffd28f, 1.65);
+    key.position.set(5, 7, 5);
     key.castShadow = true;
     key.shadow.mapSize.set(512, 512);
     this.scene.add(key);
 
-    // Warm sandstone display pedestal
-    const pedGeo = new THREE.CylinderGeometry(1.55, 1.78, 0.36, 32);
+    const rim = new THREE.DirectionalLight(0x8c87d9, 0.72);
+    rim.position.set(-5, 4, -4);
+    this.scene.add(rim);
+
+    // Gilded sunstone display pedestal
+    const pedGeo = new THREE.CylinderGeometry(1.55, 1.82, 0.38, 32);
     const pedMat = new THREE.MeshStandardMaterial({
       color: PALETTE.arena,
-      roughness: 0.9,
-      metalness: 0.02,
+      roughness: 0.86,
+      metalness: 0.05,
     });
     const pedestal = new THREE.Mesh(pedGeo, pedMat);
-    pedestal.position.y = -0.18;
+    pedestal.position.y = -0.19;
     pedestal.receiveShadow = true;
     this.turntable.add(pedestal);
 
-    const trimGeo = new THREE.TorusGeometry(1.56, 0.045, 8, 36);
+    const trimGeo = new THREE.TorusGeometry(1.56, 0.055, 8, 36);
     const trimMat = new THREE.MeshStandardMaterial({
       color: PALETTE.goldPickup,
-      roughness: 0.4,
-      metalness: 0.3,
+      emissive: 0xc28624,
+      emissiveIntensity: 0.35,
+      roughness: 0.32,
+      metalness: 0.45,
     });
     const trim = new THREE.Mesh(trimGeo, trimMat);
     trim.rotation.x = Math.PI / 2;

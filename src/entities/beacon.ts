@@ -8,6 +8,7 @@ import {
   BEACON_RADIUS,
   PALETTE,
 } from '../game/constants';
+import { getGlowSpriteTexture } from '../game/textures';
 
 export interface BeaconUpdateResult {
   playerInside: boolean;
@@ -91,25 +92,39 @@ export class SunstoneBeacon {
     this.beamMat = new THREE.MeshBasicMaterial({
       color: PALETTE.beacon,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.16,
       side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.beamMesh = new THREE.Mesh(beamGeo, this.beamMat);
     this.beamMesh.position.y = 5;
     this.group.add(this.beamMesh);
 
-    // Floating sunstone crystal above beacon center
+    // Floating sunstone crystal + luminous golden bloom aura
     const crystalGeo = new THREE.OctahedronGeometry(0.55, 0);
     const crystalMat = new THREE.MeshStandardMaterial({
-      color: 0xffe4a8,
+      color: 0xffeba8,
       emissive: 0xe6a83a,
-      emissiveIntensity: 0.85,
-      roughness: 0.25,
-      metalness: 0.15,
+      emissiveIntensity: 1.0,
+      roughness: 0.22,
+      metalness: 0.18,
     });
     this.crystal = new THREE.Mesh(crystalGeo, crystalMat);
     this.crystal.position.y = 2.6;
+
+    const crystalHaloMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: 0xffce6b,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const crystalHalo = new THREE.Sprite(crystalHaloMat);
+    crystalHalo.scale.set(3.4, 3.4, 1);
+    this.crystal.add(crystalHalo);
+
     this.group.add(this.crystal);
 
     // Shockwave ring triggered on full charge
