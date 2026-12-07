@@ -15,6 +15,7 @@ export interface CollectedResult {
   xp: number;
   score: number;
   count: number;
+  hasGold: boolean;
 }
 
 export class PickupManager {
@@ -30,15 +31,15 @@ export class PickupManager {
     this.mintMaterial = new THREE.MeshStandardMaterial({
       color: PALETTE.mintPickup,
       emissive: 0x3b7a5e,
-      emissiveIntensity: 0.2,
-      roughness: 0.45,
+      emissiveIntensity: 0.22,
+      roughness: 0.42,
       metalness: 0.08,
     });
     this.goldMaterial = new THREE.MeshStandardMaterial({
       color: PALETTE.goldPickup,
       emissive: 0xd49c3d,
-      emissiveIntensity: 0.3,
-      roughness: 0.38,
+      emissiveIntensity: 0.34,
+      roughness: 0.36,
       metalness: 0.14,
     });
   }
@@ -80,15 +81,17 @@ export class PickupManager {
     playerX: number,
     playerZ: number,
     collectRadius: number,
+    magnetRadius: number,
+    magnetPullSpeed: number,
     dt: number,
   ): CollectedResult {
-    const magnetRadius = 3.8;
     const magnetRadiusSq = magnetRadius * magnetRadius;
     const collectRadiusSq = collectRadius * collectRadius;
 
     let xp = 0;
     let score = 0;
     let count = 0;
+    let hasGold = false;
 
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const p = this.pickups[i];
@@ -102,6 +105,7 @@ export class PickupManager {
         xp += p.xpValue;
         score += p.scoreValue;
         count += 1;
+        if (p.isGold) hasGold = true;
         this.scene.remove(p.mesh);
         this.pickups.splice(i, 1);
         continue;
@@ -109,12 +113,11 @@ export class PickupManager {
 
       if (distSq < magnetRadiusSq) {
         const dist = Math.sqrt(distSq) || 1;
-        const pullSpeed = 12.5;
-        p.x += (dx / dist) * pullSpeed * dt;
-        p.z += (dz / dist) * pullSpeed * dt;
+        p.x += (dx / dist) * magnetPullSpeed * dt;
+        p.z += (dz / dist) * magnetPullSpeed * dt;
       }
 
-      const targetScale = p.isGold ? 1.2 : 1.0;
+      const targetScale = p.isGold ? 1.22 : 1.0;
       const pop = Math.min(targetScale, p.mesh.scale.x + dt * 7);
       p.mesh.scale.setScalar(pop);
 
@@ -124,6 +127,6 @@ export class PickupManager {
       p.mesh.rotation.y += dt * 2.8;
     }
 
-    return { xp, score, count };
+    return { xp, score, count, hasGold };
   }
 }

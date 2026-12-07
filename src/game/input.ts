@@ -1,13 +1,14 @@
 import type { InputVector } from './types';
 
-const JOYSTICK_MAX_RADIUS = 48;
-const JOYSTICK_DEADZONE = 6;
+const JOYSTICK_MAX_RADIUS = 52;
+const JOYSTICK_DEADZONE = 3;
 
 export class InputController {
   private readonly keys = new Set<string>();
   private readonly canvas: HTMLCanvasElement;
   private readonly joystickBase: HTMLElement;
   private readonly joystickKnob: HTMLElement;
+  private readonly onFirstGesture?: () => void;
 
   private activePointerId: number | null = null;
   private originX = 0;
@@ -20,10 +21,12 @@ export class InputController {
     canvas: HTMLCanvasElement,
     joystickBase: HTMLElement,
     joystickKnob: HTMLElement,
+    onFirstGesture?: () => void,
   ) {
     this.canvas = canvas;
     this.joystickBase = joystickBase;
     this.joystickKnob = joystickKnob;
+    this.onFirstGesture = onFirstGesture;
 
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
@@ -84,6 +87,7 @@ export class InputController {
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    this.onFirstGesture?.();
     if (
       event.code === 'ArrowUp' ||
       event.code === 'ArrowDown' ||
@@ -101,6 +105,7 @@ export class InputController {
   };
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
+    this.onFirstGesture?.();
     if (!this.enabled) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     if (this.activePointerId !== null) return;
@@ -134,7 +139,9 @@ export class InputController {
     const clamped = Math.min(dist, JOYSTICK_MAX_RADIUS);
     const nx = dx / dist;
     const ny = dy / dist;
-    const strength = clamped / JOYSTICK_MAX_RADIUS;
+    const normalized = (clamped - JOYSTICK_DEADZONE) / (JOYSTICK_MAX_RADIUS - JOYSTICK_DEADZONE);
+    // Gentle ease-out response curve for responsive micro-dodges
+    const strength = Math.min(1, Math.pow(normalized, 0.85));
 
     this.touchX = nx * strength;
     this.touchZ = ny * strength;
