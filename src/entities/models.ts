@@ -29,7 +29,7 @@ import {
   makeCelMat,
 } from './celMaterial';
 import { createJourneyClothMaterial } from './clothShader';
-import { buildConcept2BHeroRig } from './heroModels';
+import { buildGlbOrFallbackHeroRig } from './glbHeroLoader';
 import { buildRainforestEnemyRig } from './rainforestModels';
 import { buildPirateShipRig, buildWaterworldEnemyRig } from './shipModels';
 import { buildTundraEnemyRig } from './tundraModels';
@@ -159,7 +159,7 @@ function buildSymbolicMask(
  * PLAYABLE HERO — CONCEPT 2B NOMADIC WARRIOR-ARCHER (Desert Variant)
  */
 export function buildDuneRangerRig(): CharacterRig {
-  return buildConcept2BHeroRig('desert');
+  return buildGlbOrFallbackHeroRig('desert');
 }
 
 /**
@@ -911,7 +911,7 @@ export function buildHeroRigForBiome(biomeId: BiomeId): CharacterRig {
   if (biomeId === 'waterworld') {
     return buildPirateShipRig();
   }
-  return buildConcept2BHeroRig(biomeId);
+  return buildGlbOrFallbackHeroRig(biomeId);
 }
 
 export function buildEnemyRigForBiome(
