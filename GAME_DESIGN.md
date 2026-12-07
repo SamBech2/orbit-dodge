@@ -1,59 +1,43 @@
-# Sunstone Arena — Game Design Document (MVP)
+# Sunstone Arena — Game Design Document
 
 ## 1. Overview
 - **Title:** Sunstone Arena
-- **Genre:** Top-down 3D survival arena (inspired by minimalist action roguelites)
-- **Target Stack:** Vite + TypeScript (vanilla-ts) + Three.js (procedural 3D primitives only; no external art or audio files in the MVP)
+- **Genre:** Top-down 3D Fantasy / Medieval / Desert survival arena
+- **Target Stack:** Vite + TypeScript (vanilla-ts) + Three.js (`GLTFLoader` + `DRACOLoader` + procedural articulated rigs + offscreen Canvas procedural textures)
 
-## 2. Visual Palette & Rendering
-Clean, minimalist pastel lighting with matte `MeshStandardMaterial`, soft directional shadows, and warm hemisphere ambient light:
+## 2. Visual Direction & Expanded Desert Arena
+Warm, sun-drenched desert ruins blending a clean pastel palette with tactile procedural sandstone flagstones, wind-rippled dunes, and weathered stone bump/roughness variation:
 
-| Element | Color | Hex |
-| --- | --- | --- |
-| **Backdrop** | Soft Cream | `#F4EFE6` |
-| **Arena Platform** | Warm Sandstone | `#EAE2D3` |
-| **Player** | Coral | `#FF6B6B` |
-| **Enemy — Cube Chaser** | Muted Plum | `#7B5EA7` |
-| **Enemy — Cone Flanker** | Muted Teal | `#4EA8A1` |
-| **Enemy — Cylinder Brute** | Terracotta | `#E07A5F` |
-| **XP Shard Pickup** | Mint | `#81B29A` |
-| **Bonus Shard / Sunstone Beacon** | Gold | `#F2CC8F` |
+- **Expanded Playable Arena (`radius = 34`):**
+  - **Sunken Central Sun-Dial Plaza:** Golden inlaid compass medallion surrounded by flickering bronze torch braziers.
+  - **4 Broken Sandstone Archways:** Overhead cracked stone lintels with twin cover columns that block projectiles and frame clear running lanes.
+  - **4 Crumbling Low Temple Walls:** Oriented stone ruins with rubble creating rich tactical kiting routes and cover against ranged sorcerers.
+  - **Shallow Oasis Sanctuary:** Shimmering turquoise-mint oasis pool framed by swaying desert date palms (gently slows wading for both player and enemies).
+  - **8 Rim Spawn Gates:** Pulsing crystal gates around the arena perimeter combined with telegraphed mid-arena ambush rings (never spawning inside the safe radius around the player).
+- **Surrounding Desert Vista:** Sculpted rolling desert dunes, weathered obelisks, floating golden dust motes, and a distant desert citadel silhouette fading into warm golden horizon haze.
 
-- **Camera:** Angled top-down perspective camera that smoothly follows the player.
-- **Feedback:** Hit-flash and scale-pop animations on damage, enemy hits, and shard pickups.
+## 3. Characters & `.glb` Hero Pipeline
+- **Playable Hero — Dune Ranger:**
+  - Hooded desert archer in coral-crimson shawl, cream tunic, leather quiver, and recurve **Sun-Bow** firing glowing golden **Sun-Arrows**.
+  - Wired with `GLTFLoader` + `DRACOLoader`: dropping a custom model at `public/assets/models/desert-warrior.glb` automatically replaces the procedural hero and hooks up `Idle`, `Run`, and `Attack` animation clips.
+- **7 Fantasy / Medieval / Desert Enemy Archetypes:**
+  1. **Sand-Wraith Raider** *(Chaser)* — Hooded desert bandit with curved bronze dagger.
+  2. **Dune Jackal** *(Pack Flanker)* — Fast desert hounds hunting in coordinated packs of 2–3.
+  3. **Sand-Viper** *(Ambush Serpent)* — Multi-segment desert serpent erupting from ambush rings and weaving in S-curves.
+  4. **Giant Desert Scorpion** *(Armored Lunger)* — Chitin-armored arachnid with snapping pincers, stinger tail, and short-range lunges.
+  5. **Brass Juggernaut** *(Shielded Brute)* — Hulking bronze desert knight with tower shield, heavy mace, and high knockback resistance.
+  6. **Sun-Cult Acolyte** *(Ranged Sorcerer)* — Floating robed desert mage with horned solar headdress, telegraphed aim laser, and arcane bolts.
+  7. **Pharaoh Warlord** *(Mini-Boss, every 5 waves)* — Towering crowned sovereign with twin greataxes and floating runic rings.
+- **3D Character Showcase:** Accessible from the Start screen to spin and inspect the Dune Ranger and all 7 enemies up close on a rotating sandstone pedestal.
 
-## 3. Controls
-Designed for effortless one-handed mobile play and crisp desktop control:
+## 4. Controls & Combat Loop
+- **Mobile:** Floating one-thumb virtual joystick anywhere on screen (works in portrait and landscape).
+- **Desktop:** `WASD` / `Arrow` keys, `P`/`Esc` to pause, `M` to mute, `1`/`2`/`3` for upgrade selection.
+- **Auto-Aim & Fire:** Automatically locks onto the nearest enemy in range (with subtle firing-range ring and target reticle).
+- **Upgrades (8 total with rarity tiers & caps):** Faster Fire Rate, Faster Move Speed, Shard Magnet, Sunstone Vitality, Multi-Shot, Piercing Arrows, Orbiting Shield, and Sunstone Nova.
+- **Sunstone Beacon Twist:** Spawns every 15s for 9s with a light beam, floating crystal, and off-screen directional pointer. Standing inside doubles fire rate & score and charges a **healing shockwave** at 100%.
 
-| Action | Mobile (Touch) | Desktop |
-| --- | --- | --- |
-| **Move** | Floating one-thumb virtual joystick (spawns wherever the thumb touches; works in portrait and landscape) | `WASD` or `Arrow` keys |
-| **Aim & Fire** | Automatic — auto-aims and auto-fires at the nearest enemy within range | Automatic |
-| **Choose Upgrade** | Tap one of the 3 upgrade cards | Click or press `1` / `2` / `3` |
-| **Start / Restart** | Tap button | Click or press `Space` / `Enter` |
-
-## 4. Core Loop & Twist
-1. **Survive Escalating Waves:** Enemies spawn around the arena perimeter in escalating waves:
-   - **Cube Chasers (`#7B5EA7`):** Balanced pursuit units.
-   - **Cone Flankers (`#4EA8A1`):** Fast, agile enemies that pressure positioning.
-   - **Cylinder Brutes (`#E07A5F`):** Slower, high-HP bruisers introduced as waves escalate.
-2. **Collect & Level Up:** Defeated enemies drop spinning octahedron shards (mint for XP, occasional gold high-value shards). Collecting enough shards triggers a level-up pause where the player picks **1 of 3 upgrades**:
-   - **Faster Fire Rate:** Increases attack speed.
-   - **Faster Move Speed:** Increases movement speed.
-   - **Multi-Shot:** Fires additional spread projectiles per volley.
-   - **Orbiting Shield:** Spawns/adds protective orbiting spheres that damage and knock back enemies on contact.
-3. **Sunstone Beacon Twist:** Every **15 seconds**, a glowing **Sunstone Beacon** ring spawns in the arena for **8 seconds**. Standing inside the ring **doubles fire rate and score gain**, while nearby enemies converge faster toward the player—creating a high-risk, high-reward positioning decision.
-
-## 5. Win / Loss Conditions
-- **Health & Invulnerability:** Player starts with **5 HP** and receives brief invulnerability frames (~1.0s) with visual hit-flash after taking damage.
-- **Game Over:** Reaching **0 HP** ends the run and displays:
-  - Final Score & Best Score (persisted in `localStorage`)
-  - Survival Time
-  - Wave Reached
-  - One-tap / one-key instant restart
-
-## 6. Mobile Browser Optimizations
-- Cap WebGL renderer pixel ratio at `Math.min(window.devicePixelRatio, 2)`.
-- Handle window and orientation resizes cleanly without distorting aspect ratio.
-- Disable accidental touch scrolling and pinch-zooming (`touch-action: none`, `user-select: none`).
-- Automatically pause the game loop when the browser tab is hidden (`visibilitychange`).
+## 5. Mobile Browser Optimizations
+- Renderer pixel ratio capped at `Math.min(window.devicePixelRatio, 2)`.
+- Player-centered directional shadow frustum for crisp shadows across the 68-unit-wide arena.
+- Clean resize/orientation handling, `touch-action: none`, `0.35s` upgrade modal anti-misclick lock, procedural Web Audio SFX with mute persistence, and automatic pause on tab hide (`visibilitychange`).

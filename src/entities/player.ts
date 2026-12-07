@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import {
-  ARENA_OBSTACLES,
+  getOasisSpeedMultiplier,
+  resolveArenaStaticCollisions,
+} from '../game/collision';
+import {
   ARENA_RADIUS,
   PALETTE,
   PLAYER_AUTO_AIM_RANGE,
@@ -312,23 +315,14 @@ export class Player {
   }
 
   public update(input: InputVector, dt: number): void {
-    const speed = this.getMoveSpeed();
+    const oasisMult = getOasisSpeedMultiplier(this.position.x, this.position.z);
+    const speed = this.getMoveSpeed() * oasisMult;
     const moveMag = Math.hypot(input.x, input.z);
     this.position.x += input.x * speed * dt;
     this.position.z += input.z * speed * dt;
 
-    // Resolve collisions against arena cover pillars
-    for (const obs of ARENA_OBSTACLES) {
-      const dx = this.position.x - obs.x;
-      const dz = this.position.z - obs.z;
-      const minDist = this.radius + obs.radius;
-      const distSq = dx * dx + dz * dz;
-      if (distSq < minDist * minDist) {
-        const dist = Math.sqrt(distSq) || 0.001;
-        this.position.x = obs.x + (dx / dist) * minDist;
-        this.position.z = obs.z + (dz / dist) * minDist;
-      }
-    }
+    // Resolve collisions against archway columns, torch braziers & crumbling temple walls
+    resolveArenaStaticCollisions(this.position, this.radius);
 
     // Clamp inside circular arena
     const maxDist = ARENA_RADIUS - this.radius - 0.15;

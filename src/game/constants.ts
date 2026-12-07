@@ -1,7 +1,10 @@
 import type {
+  ArenaArchway,
   ArenaObstacle,
+  ArenaWall,
   CharacterShowcaseEntry,
   EnemyKind,
+  OasisPool,
   SpawnGate,
   UpgradeId,
   UpgradeRarity,
@@ -9,14 +12,19 @@ import type {
 
 export const PALETTE = {
   backdrop: 0xf4efe6,
+  skyHorizon: 0xf6dfc0,
   arena: 0xeae2d3,
   arenaRim: 0xd9cebc,
   arenaAccent: 0xdfd3be,
   arenaMosaic: 0xd5c7b0,
+  duneSand: 0xe8d7ba,
   pillar: 0xd6c7b0,
   pillarCap: 0xc8b69b,
   gateStone: 0xcab99f,
   gateCrystal: 0xe88d67,
+  palmTrunk: 0x8e6b4f,
+  palmFrond: 0x6ea388,
+  torchFlame: 0xffb347,
   player: 0xff6b6b,
   playerMantle: 0xe85a5a,
   playerTunic: 0xf7efe4,
@@ -45,18 +53,18 @@ export const HERO_MODEL_URL = './assets/models/desert-warrior.glb';
 export const DRACO_DECODER_PATH =
   'https://www.gstatic.com/draco/versioned/decoders/1.5.7/';
 
-export const ARENA_RADIUS = 20;
+export const ARENA_RADIUS = 34;
 export const PLAYER_RADIUS = 0.68;
 export const PLAYER_BASE_MAX_HP = 5;
 export const PLAYER_INVULN_DURATION = 1.05;
-export const PLAYER_BASE_SPEED = 7.6;
+export const PLAYER_BASE_SPEED = 8.2;
 export const PLAYER_BASE_FIRE_INTERVAL = 0.54;
-export const PLAYER_AUTO_AIM_RANGE = 15;
-export const SAFE_SPAWN_DISTANCE = 6.8;
+export const PLAYER_AUTO_AIM_RANGE = 16;
+export const SAFE_SPAWN_DISTANCE = 9.0;
 
 export const BEACON_INTERVAL = 15;
-export const BEACON_DURATION = 8.5;
-export const BEACON_RADIUS = 3.7;
+export const BEACON_DURATION = 9.0;
+export const BEACON_RADIUS = 4.0;
 export const BEACON_CHARGE_TIME = 4.2;
 export const BEACON_FIRE_MULTIPLIER = 2;
 export const BEACON_SCORE_MULTIPLIER = 2;
@@ -64,25 +72,98 @@ export const BEACON_SCORE_MULTIPLIER = 2;
 export const BEST_SCORE_STORAGE_KEY = 'sunstone-arena-best-score';
 export const MUTED_STORAGE_KEY = 'sunstone-arena-muted';
 
-// 4 symmetrically spaced low-poly sandstone cover pillars
-const PILLAR_DIST = 9.4;
-export const ARENA_OBSTACLES: ArenaObstacle[] = [
-  Math.PI * 0.25,
-  Math.PI * 0.75,
-  Math.PI * 1.25,
-  Math.PI * 1.75,
+// 4 broken sandstone archways encircling the central sun-dial plaza
+const ARCH_DIST = 14.5;
+const ARCH_SPAN = 5.4;
+export const ARENA_ARCHWAYS: ArenaArchway[] = [
+  0,
+  Math.PI * 0.5,
+  Math.PI,
+  Math.PI * 1.5,
 ].map((angle) => ({
-  x: Math.cos(angle) * PILLAR_DIST,
-  z: Math.sin(angle) * PILLAR_DIST,
-  radius: 1.4,
+  x: Math.cos(angle) * ARCH_DIST,
+  z: Math.sin(angle) * ARCH_DIST,
+  rotationY: -angle + Math.PI * 0.5,
+  span: ARCH_SPAN,
 }));
 
-// 6 fixed rim spawn gates around the arena perimeter
-export const SPAWN_GATES: SpawnGate[] = Array.from({ length: 6 }, (_, i) => {
-  const angle = (i / 6) * Math.PI * 2;
+// Shallow desert oasis pool tucked into the northwest quadrant
+export const OASIS_POOL: OasisPool = {
+  x: -13.2,
+  z: -12.6,
+  radius: 4.3,
+  slowMultiplier: 0.86,
+};
+
+// 8 flickering bronze torch braziers flanking plaza and outer ring
+export const TORCH_POSITIONS: Array<{ x: number; z: number }> = [
+  // Inner sun-dial plaza corners
+  ...[Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75].map(
+    (a) => ({
+      x: Math.cos(a) * 7.8,
+      z: Math.sin(a) * 7.8,
+    }),
+  ),
+  // Outer cardinal approach braziers
+  ...[0, Math.PI * 0.5, Math.PI, Math.PI * 1.5].map((a) => ({
+    x: Math.cos(a) * 24.5,
+    z: Math.sin(a) * 24.5,
+  })),
+];
+
+// Circular collision obstacles: archway twin columns + torch brazier bases
+export const ARENA_OBSTACLES: ArenaObstacle[] = [
+  ...ARENA_ARCHWAYS.flatMap((arch) => {
+    const halfSpan = arch.span * 0.5;
+    const tx = Math.cos(arch.rotationY) * halfSpan;
+    const tz = -Math.sin(arch.rotationY) * halfSpan;
+    return [
+      { x: arch.x + tx, z: arch.z + tz, radius: 1.05 },
+      { x: arch.x - tx, z: arch.z - tz, radius: 1.05 },
+    ];
+  }),
+  ...TORCH_POSITIONS.map((t) => ({ x: t.x, z: t.z, radius: 0.58 })),
+];
+
+// 4 crumbling low sandstone temple walls for tactical kiting routes
+export const ARENA_WALLS: ArenaWall[] = [
+  {
+    x: Math.cos(Math.PI * 0.25) * 21.8,
+    z: Math.sin(Math.PI * 0.25) * 21.8,
+    halfWidth: 3.7,
+    halfDepth: 0.85,
+    rotationY: -Math.PI * 0.25 + Math.PI * 0.5,
+  },
+  {
+    x: Math.cos(Math.PI * 0.75) * 21.8,
+    z: Math.sin(Math.PI * 0.75) * 21.8,
+    halfWidth: 3.7,
+    halfDepth: 0.85,
+    rotationY: -Math.PI * 0.75 + Math.PI * 0.5,
+  },
+  {
+    x: Math.cos(Math.PI * 1.75) * 21.8,
+    z: Math.sin(Math.PI * 1.75) * 21.8,
+    halfWidth: 3.7,
+    halfDepth: 0.85,
+    rotationY: -Math.PI * 1.75 + Math.PI * 0.5,
+  },
+  {
+    // Framing wall behind the northwest oasis sanctuary
+    x: Math.cos(Math.PI * 1.25) * 26.2,
+    z: Math.sin(Math.PI * 1.25) * 26.2,
+    halfWidth: 3.4,
+    halfDepth: 0.85,
+    rotationY: -Math.PI * 1.25 + Math.PI * 0.5,
+  },
+];
+
+// 8 fixed rim spawn gates around the expanded arena perimeter
+export const SPAWN_GATES: SpawnGate[] = Array.from({ length: 8 }, (_, i) => {
+  const angle = (i / 8) * Math.PI * 2;
   return {
-    x: Math.cos(angle) * (ARENA_RADIUS - 0.75),
-    z: Math.sin(angle) * (ARENA_RADIUS - 0.75),
+    x: Math.cos(angle) * (ARENA_RADIUS - 0.85),
+    z: Math.sin(angle) * (ARENA_RADIUS - 0.85),
     angle,
   };
 });
