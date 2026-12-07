@@ -1,4 +1,53 @@
-export type GamePhase = 'start' | 'playing' | 'paused' | 'levelup' | 'gameover';
+export type GamePhase =
+  | 'start'
+  | 'playing'
+  | 'paused'
+  | 'levelup'
+  | 'biomeClear'
+  | 'gameover'
+  | 'victory';
+
+export type BiomeId =
+  | 'desert'
+  | 'tundra'
+  | 'rainforest'
+  | 'alpine'
+  | 'volcanic'
+  | 'waterworld';
+
+export type AttackStyle =
+  | 'sunArrows'
+  | 'frostLances'
+  | 'ricochetChakrams'
+  | 'chainLightning'
+  | 'magmaSplash'
+  | 'shipBroadsides';
+
+export type DefenseStyle =
+  | 'orbitShield'
+  | 'frostAegis'
+  | 'thornVines'
+  | 'zephyrDeflect'
+  | 'cinderAura'
+  | 'whirlpoolMines';
+
+export type HealingStyle =
+  | 'oasisLotus'
+  | 'thermalSpring'
+  | 'nectarOrchid'
+  | 'windShrine'
+  | 'phoenixCinder'
+  | 'salvageBarrel';
+
+export type LocomotionMode = 'biped' | 'skating' | 'ship';
+
+export type TerrainMode =
+  | 'desert'
+  | 'tundra'
+  | 'rainforest'
+  | 'alpine'
+  | 'volcanic'
+  | 'ocean';
 
 export type EnemyKind =
   | 'raider'
@@ -131,4 +180,17 @@ export interface HudSnapshot {
   evolutions: WeaponEvolutions;
   muted: boolean;
   upgrades: UpgradeLevels;
+  biomeId: BiomeId;
+  biomeName: string;
+  biomeAccent: string;
+  biomeIndex: number;
+  totalBiomes: number;
+  wave10BossActive: boolean;
+  realmPortalOpen: boolean;
+  portalScreenPos: ScreenPoint | null;
+  aegisVisible: boolean;
+  aegisReady: boolean;
+  aegisCharge: number;
+  healingZoneCharge: number;
+  clearedBiomes: BiomeId[];
 }

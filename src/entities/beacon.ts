@@ -33,6 +33,8 @@ export class SunstoneBeacon {
   private readonly beamMesh: THREE.Mesh;
   private readonly beamMat: THREE.MeshBasicMaterial;
   private readonly crystal: THREE.Mesh;
+  private readonly crystalMat: THREE.MeshStandardMaterial;
+  private readonly crystalHaloMat: THREE.SpriteMaterial;
   private readonly shockwaveMesh: THREE.Mesh;
   private readonly shockwaveMat: THREE.MeshBasicMaterial;
 
@@ -80,7 +82,7 @@ export class SunstoneBeacon {
     this.chargeFill.scale.setScalar(0.01);
     this.group.add(this.chargeFill);
 
-    // Tall translucent golden light beam
+    // Tall translucent biome-tinted light beam
     const beamGeo = new THREE.CylinderGeometry(
       BEACON_RADIUS * 0.42,
       BEACON_RADIUS * 0.65,
@@ -101,19 +103,19 @@ export class SunstoneBeacon {
     this.beamMesh.position.y = 5;
     this.group.add(this.beamMesh);
 
-    // Floating sunstone crystal + luminous golden bloom aura
+    // Floating sunstone crystal + luminous bloom aura
     const crystalGeo = new THREE.OctahedronGeometry(0.55, 0);
-    const crystalMat = new THREE.MeshStandardMaterial({
+    this.crystalMat = new THREE.MeshStandardMaterial({
       color: 0xffeba8,
       emissive: 0xe6a83a,
       emissiveIntensity: 1.0,
       roughness: 0.22,
       metalness: 0.18,
     });
-    this.crystal = new THREE.Mesh(crystalGeo, crystalMat);
+    this.crystal = new THREE.Mesh(crystalGeo, this.crystalMat);
     this.crystal.position.y = 2.6;
 
-    const crystalHaloMat = new THREE.SpriteMaterial({
+    this.crystalHaloMat = new THREE.SpriteMaterial({
       map: getGlowSpriteTexture(),
       color: 0xffce6b,
       transparent: true,
@@ -121,7 +123,7 @@ export class SunstoneBeacon {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const crystalHalo = new THREE.Sprite(crystalHaloMat);
+    const crystalHalo = new THREE.Sprite(this.crystalHaloMat);
     crystalHalo.scale.set(3.4, 3.4, 1);
     this.crystal.add(crystalHalo);
 
@@ -143,6 +145,27 @@ export class SunstoneBeacon {
 
     this.group.visible = false;
     scene.add(this.group);
+  }
+
+  /**
+   * Adapts the beacon's ring, inner disc, charge fill, light beam, floating crystal,
+   * bloom halo, and shockwave ring to match the active biome's beacon color.
+   */
+  public setBiomeTheme(colorHex: number): void {
+    const baseColor = new THREE.Color(colorHex);
+    const brightColor = baseColor.clone().lerp(new THREE.Color(0xffffff), 0.32);
+    const haloColor = baseColor.clone().lerp(new THREE.Color(0xffffff), 0.16);
+    const emissiveColor = baseColor.clone().multiplyScalar(0.84);
+
+    this.outerRingMat.color.copy(baseColor);
+    this.outerRingMat.emissive.copy(emissiveColor);
+    this.innerDiscMat.color.copy(baseColor);
+    this.chargeFillMat.color.copy(brightColor);
+    this.beamMat.color.copy(baseColor);
+    this.crystalMat.color.copy(brightColor);
+    this.crystalMat.emissive.copy(emissiveColor);
+    this.crystalHaloMat.color.copy(haloColor);
+    this.shockwaveMat.color.copy(brightColor);
   }
 
   public reset(): void {

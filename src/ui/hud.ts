@@ -1,5 +1,12 @@
+import {
+  ACTIVE_BIOMES,
+  getBiomeConfig,
+  getNextBiome,
+  type BiomeConfig,
+} from '../game/biomes';
 import { UPGRADE_CATALOG } from '../game/constants';
 import type {
+  BiomeId,
   HudSnapshot,
   ScreenPoint,
   UpgradeId,
@@ -14,9 +21,29 @@ export interface HudCallbacks {
   onMuteToggle: () => void;
   onOpenShowcase: () => void;
   onSelectUpgrade: (id: UpgradeId) => void;
+  onSelectBiome: (id: BiomeId) => void;
+  onAdvanceBiome: () => void;
 }
 
 const MODAL_LOCK_MS = 350;
+
+const SHORT_BIOME_TAGS: Record<BiomeId, string> = {
+  desert: 'DESERT',
+  tundra: 'TUNDRA',
+  rainforest: 'RAINFOREST',
+  alpine: 'ALPINE',
+  volcanic: 'VOLCANIC',
+  waterworld: 'WATERWORLD',
+};
+
+const GAMEOVER_TITLES: Record<BiomeId, string> = {
+  desert: 'Fallen in the Sand',
+  tundra: 'Claimed by the Frost',
+  rainforest: 'Swallowed by the Canopy',
+  alpine: 'Lost to the Gale',
+  volcanic: 'Consumed by Ash',
+  waterworld: 'Lost Beneath the Waves',
+};
 
 function formatTime(totalSeconds: number): string {
   const mins = Math.floor(totalSeconds / 60);
@@ -24,19 +51,36 @@ function formatTime(totalSeconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+function shortKitTerm(summaryLine: string): string {
+  const dashIdx = summaryLine.indexOf('—');
+  return (dashIdx >= 0 ? summaryLine.slice(0, dashIdx) : summaryLine).trim();
+}
+
+function getShortBiomeTag(biomeId: BiomeId, biomeName: string): string {
+  return SHORT_BIOME_TAGS[biomeId] ?? biomeName.toUpperCase();
+}
+
 export class HudController {
   private readonly hudRoot: HTMLElement;
   private readonly hpContainer: HTMLElement;
   private readonly xpFill: HTMLElement;
   private readonly levelLabel: HTMLElement;
+  private readonly aegisPill: HTMLElement;
+  private readonly aegisLabel: HTMLElement;
+  private readonly aegisFill: HTMLElement;
   private readonly waveLabel: HTMLElement;
   private readonly scoreLabel: HTMLElement;
   private readonly timeLabel: HTMLElement;
   private readonly comboPill: HTMLElement;
   private readonly comboLabel: HTMLElement;
   private readonly comboFill: HTMLElement;
+  private readonly portalBanner: HTMLElement;
+  private readonly portalArrow: HTMLElement;
   private readonly beaconBanner: HTMLElement;
   private readonly beaconArrow: HTMLElement;
+  private readonly healZoneBanner: HTMLElement;
+  private readonly healZoneLabel: HTMLElement;
+  private readonly healZoneFill: HTMLElement;
   private readonly gateWarningArrow: HTMLElement;
   private readonly activeUpgradesStrip: HTMLElement;
   private readonly waveToast: HTMLElement;
@@ -47,8 +91,29 @@ export class HudController {
   private readonly pauseScreen: HTMLElement;
 
   private readonly startScreen: HTMLElement;
+  private readonly biomeSelector: HTMLElement;
   private readonly startBestLabel: HTMLElement;
+
+  private readonly biomeClearScreen: HTMLElement;
+  private readonly biomeClearNameLabel: HTMLElement;
+  private readonly biomeClearScoreLabel: HTMLElement;
+  private readonly biomeClearLevelLabel: HTMLElement;
+  private readonly nextBiomePreview: HTMLElement;
+  private readonly nextBiomeNameLabel: HTMLElement;
+  private readonly nextBiomeHeroLabel: HTMLElement;
+  private readonly nextBiomeAttackLabel: HTMLElement;
+  private readonly nextBiomeDefenseLabel: HTMLElement;
+  private readonly nextBiomeHealingLabel: HTMLElement;
+
+  private readonly victoryScreen: HTMLElement;
+  private readonly victoryRealmsContainer: HTMLElement;
+  private readonly victoryScoreLabel: HTMLElement;
+  private readonly victoryBestLabel: HTMLElement;
+  private readonly victoryTimeLabel: HTMLElement;
+  private readonly victoryLevelLabel: HTMLElement;
+
   private readonly gameOverScreen: HTMLElement;
+  private readonly gameOverTitleLabel: HTMLElement;
   private readonly finalScoreLabel: HTMLElement;
   private readonly finalBestLabel: HTMLElement;
   private readonly finalTimeLabel: HTMLElement;
@@ -63,9 +128,11 @@ export class HudController {
   private isUpgradeModalOpen = false;
   private modalUnlockAt = 0;
   private lastPhase: HudSnapshot['phase'] | null = null;
+  private activeBiomeId: BiomeId = 'desert';
   private lastHp = -1;
   private lastMaxHp = -1;
   private lastUpgradeSig = '';
+  private lastBiomeSelectorSig = '';
   private toastTimeout = 0;
 
   constructor(callbacks: HudCallbacks) {
@@ -75,14 +142,22 @@ export class HudController {
     this.hpContainer = this.requireEl('hp-pips');
     this.xpFill = this.requireEl('xp-fill');
     this.levelLabel = this.requireEl('level-label');
+    this.aegisPill = this.requireEl('aegis-pill');
+    this.aegisLabel = this.requireEl('aegis-label');
+    this.aegisFill = this.requireEl('aegis-fill');
     this.waveLabel = this.requireEl('wave-label');
     this.scoreLabel = this.requireEl('score-label');
     this.timeLabel = this.requireEl('time-label');
     this.comboPill = this.requireEl('combo-pill');
     this.comboLabel = this.requireEl('combo-label');
     this.comboFill = this.requireEl('combo-fill');
+    this.portalBanner = this.requireEl('portal-banner');
+    this.portalArrow = this.requireEl('portal-arrow');
     this.beaconBanner = this.requireEl('beacon-banner');
     this.beaconArrow = this.requireEl('beacon-arrow');
+    this.healZoneBanner = this.requireEl('heal-zone-banner');
+    this.healZoneLabel = this.requireEl('heal-zone-label');
+    this.healZoneFill = this.requireEl('heal-zone-fill');
     this.gateWarningArrow = this.requireEl('gate-warning-arrow');
     this.activeUpgradesStrip = this.requireEl('active-upgrades');
     this.waveToast = this.requireEl('wave-toast');
@@ -93,8 +168,29 @@ export class HudController {
     this.pauseScreen = this.requireEl('pause-screen');
 
     this.startScreen = this.requireEl('start-screen');
+    this.biomeSelector = this.requireEl('biome-selector');
     this.startBestLabel = this.requireEl('start-best-score');
+
+    this.biomeClearScreen = this.requireEl('biome-clear-screen');
+    this.biomeClearNameLabel = this.requireEl('biome-clear-name');
+    this.biomeClearScoreLabel = this.requireEl('biome-clear-score');
+    this.biomeClearLevelLabel = this.requireEl('biome-clear-level');
+    this.nextBiomePreview = this.requireEl('next-biome-preview');
+    this.nextBiomeNameLabel = this.requireEl('next-biome-name');
+    this.nextBiomeHeroLabel = this.requireEl('next-biome-hero');
+    this.nextBiomeAttackLabel = this.requireEl('next-biome-attack');
+    this.nextBiomeDefenseLabel = this.requireEl('next-biome-defense');
+    this.nextBiomeHealingLabel = this.requireEl('next-biome-healing');
+
+    this.victoryScreen = this.requireEl('victory-screen');
+    this.victoryRealmsContainer = this.requireEl('victory-realms');
+    this.victoryScoreLabel = this.requireEl('victory-score');
+    this.victoryBestLabel = this.requireEl('victory-best');
+    this.victoryTimeLabel = this.requireEl('victory-time');
+    this.victoryLevelLabel = this.requireEl('victory-level');
+
     this.gameOverScreen = this.requireEl('gameover-screen');
+    this.gameOverTitleLabel = this.requireEl('gameover-title');
     this.finalScoreLabel = this.requireEl('final-score');
     this.finalBestLabel = this.requireEl('final-best');
     this.finalTimeLabel = this.requireEl('final-time');
@@ -119,6 +215,16 @@ export class HudController {
     this.requireEl('pause-restart-btn').addEventListener('click', () => {
       this.callbacks.onRestart();
     });
+    this.requireEl('next-biome-btn').addEventListener('click', () => {
+      this.callbacks.onAdvanceBiome();
+    });
+    this.requireEl('victory-restart-btn').addEventListener('click', () => {
+      this.callbacks.onRestart();
+    });
+    this.requireEl('victory-endless-btn').addEventListener('click', () => {
+      this.callbacks.onSelectBiome('desert');
+      this.callbacks.onRestart();
+    });
     this.pauseBtn.addEventListener('click', () => {
       this.callbacks.onPauseToggle();
     });
@@ -126,6 +232,7 @@ export class HudController {
       this.callbacks.onMuteToggle();
     });
 
+    this.renderBiomeSelector('desert', []);
     window.addEventListener('keydown', this.handleKeyDown);
   }
 
@@ -163,13 +270,18 @@ export class HudController {
   public showUpgradeModal(
     options: UpgradeOption[],
     currentUpgrades: UpgradeLevels,
+    evolutions?: HudSnapshot['evolutions'],
   ): void {
     this.currentOptions = options;
     this.isUpgradeModalOpen = true;
     this.modalUnlockAt = performance.now() + MODAL_LOCK_MS;
     this.upgradeCardsContainer.innerHTML = '';
 
-    this.renderBuildSummary(this.modalBuildSummary, currentUpgrades);
+    this.renderBuildSummary(
+      this.modalBuildSummary,
+      currentUpgrades,
+      evolutions,
+    );
 
     options.forEach((opt, index) => {
       const card = document.createElement('button');
@@ -219,24 +331,44 @@ export class HudController {
   }
 
   public render(snapshot: HudSnapshot): void {
+    this.activeBiomeId = snapshot.biomeId;
+    this.hudRoot.style.setProperty('--biome-accent', snapshot.biomeAccent);
+
     this.muteBtn.textContent = snapshot.muted ? '🔇' : '🔊';
     this.muteBtn.setAttribute(
       'aria-label',
       snapshot.muted ? 'Unmute audio' : 'Mute audio',
     );
 
+    const biomeSig = `${snapshot.biomeId}|${snapshot.clearedBiomes.join(',')}`;
+    if (biomeSig !== this.lastBiomeSelectorSig) {
+      this.lastBiomeSelectorSig = biomeSig;
+      this.renderBiomeSelector(snapshot.biomeId, snapshot.clearedBiomes);
+    }
+
     if (snapshot.phase !== this.lastPhase) {
       this.lastPhase = snapshot.phase;
       this.startScreen.classList.toggle('hidden', snapshot.phase !== 'start');
       this.pauseScreen.classList.toggle('hidden', snapshot.phase !== 'paused');
+      this.biomeClearScreen.classList.toggle(
+        'hidden',
+        snapshot.phase !== 'biomeClear',
+      );
+      this.victoryScreen.classList.toggle(
+        'hidden',
+        snapshot.phase !== 'victory',
+      );
       this.gameOverScreen.classList.toggle(
         'hidden',
         snapshot.phase !== 'gameover',
       );
-      this.hudRoot.classList.toggle(
-        'hidden',
-        snapshot.phase === 'start' || snapshot.phase === 'gameover',
-      );
+      const hideInGameHud =
+        snapshot.phase === 'start' ||
+        snapshot.phase === 'gameover' ||
+        snapshot.phase === 'biomeClear' ||
+        snapshot.phase === 'victory';
+      this.hudRoot.classList.toggle('hidden', hideInGameHud);
+
       if (snapshot.phase !== 'levelup') {
         this.hideUpgradeModal();
       }
@@ -244,13 +376,24 @@ export class HudController {
         this.startBestLabel.textContent =
           snapshot.bestScore > 0
             ? `Best Score: ${snapshot.bestScore.toLocaleString()}`
-            : 'No runs yet — step into the arena';
+            : 'No runs yet — pick a realm and enter the arena';
+      }
+      if (snapshot.phase === 'biomeClear') {
+        this.modalUnlockAt = performance.now() + MODAL_LOCK_MS;
+        this.populateBiomeClearModal(snapshot);
+      }
+      if (snapshot.phase === 'victory') {
+        this.modalUnlockAt = performance.now() + MODAL_LOCK_MS;
+        this.populateVictoryModal(snapshot);
       }
       if (snapshot.phase === 'gameover') {
+        this.gameOverTitleLabel.textContent =
+          GAMEOVER_TITLES[snapshot.biomeId] ?? 'Fallen in the Arena';
         this.finalScoreLabel.textContent = snapshot.score.toLocaleString();
         this.finalBestLabel.textContent = snapshot.bestScore.toLocaleString();
         this.finalTimeLabel.textContent = formatTime(snapshot.elapsedSeconds);
-        this.finalWaveLabel.textContent = `Wave ${snapshot.wave}`;
+        const tag = getShortBiomeTag(snapshot.biomeId, snapshot.biomeName);
+        this.finalWaveLabel.textContent = `${tag} • Wave ${snapshot.wave}`;
       }
     }
 
@@ -260,7 +403,7 @@ export class HudController {
       this.renderHpPips(snapshot.hp, snapshot.maxHp);
     }
 
-    const upgradeSig = `${Object.values(snapshot.upgrades).join(',')}|${snapshot.evolutions.solarRain ? 1 : 0}${snapshot.evolutions.blazingChakrams ? 1 : 0}`;
+    const upgradeSig = `${snapshot.biomeId}|${Object.values(snapshot.upgrades).join(',')}|${snapshot.evolutions.solarRain ? 1 : 0}${snapshot.evolutions.blazingChakrams ? 1 : 0}`;
     if (upgradeSig !== this.lastUpgradeSig) {
       this.lastUpgradeSig = upgradeSig;
       this.renderBuildSummary(
@@ -273,7 +416,33 @@ export class HudController {
     const xpRatio = Math.min(1, Math.max(0, snapshot.xp / snapshot.xpToNext));
     this.xpFill.style.width = `${(xpRatio * 100).toFixed(1)}%`;
     this.levelLabel.textContent = `LV ${snapshot.level}`;
-    this.waveLabel.textContent = `WAVE ${snapshot.wave}`;
+
+    // Compact Aegis / Hull Shield indicator inside .hud-left
+    const biomeCfg = getBiomeConfig(snapshot.biomeId);
+    if (snapshot.aegisVisible) {
+      const aegisRatio = Math.min(1, Math.max(0, snapshot.aegisCharge));
+      const pct = Math.round(aegisRatio * 100);
+      this.aegisPill.classList.remove('hidden');
+      this.aegisPill.classList.toggle('ready', snapshot.aegisReady);
+      this.aegisFill.style.width = `${(aegisRatio * 100).toFixed(1)}%`;
+      this.aegisLabel.textContent = this.formatAegisLabel(
+        biomeCfg,
+        snapshot.aegisReady,
+        pct,
+      );
+    } else {
+      this.aegisPill.classList.add('hidden');
+      this.aegisPill.classList.remove('ready');
+    }
+
+    const biomeTag = getShortBiomeTag(snapshot.biomeId, snapshot.biomeName);
+    this.waveLabel.textContent = snapshot.wave10BossActive
+      ? `${biomeTag} • WAVE 10 BOSS`
+      : snapshot.wave <= 10
+        ? `${biomeTag} • WAVE ${snapshot.wave}/10`
+        : `${biomeTag} • WAVE ${snapshot.wave}`;
+    this.waveLabel.classList.toggle('boss', snapshot.wave10BossActive);
+
     this.scoreLabel.textContent = snapshot.score.toLocaleString();
     this.timeLabel.textContent = formatTime(snapshot.elapsedSeconds);
 
@@ -295,17 +464,29 @@ export class HudController {
       this.comboPill.classList.remove('fever');
     }
 
-    if (snapshot.beaconActive) {
+    const isPlaying = snapshot.phase === 'playing';
+
+    // Wave 10 Realm Portal banner + directional edge arrow
+    if (isPlaying && snapshot.realmPortalOpen) {
+      this.portalBanner.classList.remove('hidden');
+      this.updateEdgeArrow(this.portalArrow, snapshot.portalScreenPos);
+    } else {
+      this.portalBanner.classList.add('hidden');
+      this.portalArrow.classList.add('hidden');
+    }
+
+    // Sunstone / Biome Beacon banner + edge arrow
+    if (isPlaying && snapshot.beaconActive) {
       this.beaconBanner.classList.remove('hidden');
       this.beaconBanner.classList.toggle('boosted', snapshot.playerInBeacon);
       const secs = Math.ceil(snapshot.beaconRemaining);
       const pct = Math.round(snapshot.beaconCharge * 100);
       if (snapshot.beaconTriggered) {
-        this.beaconBanner.textContent = `SUNSTONE 2× OVERDRIVE • ${secs}s`;
+        this.beaconBanner.textContent = `BEACON 2× OVERDRIVE • ${secs}s`;
       } else if (snapshot.playerInBeacon) {
-        this.beaconBanner.textContent = `SUNSTONE 2× • CHARGING ${pct}% • ${secs}s`;
+        this.beaconBanner.textContent = `BEACON 2× • CHARGING ${pct}% • ${secs}s`;
       } else {
-        this.beaconBanner.textContent = `SUNSTONE BEACON • ${secs}s`;
+        this.beaconBanner.textContent = `REALM BEACON • ${secs}s`;
       }
       this.updateEdgeArrow(this.beaconArrow, snapshot.beaconScreenPos);
     } else {
@@ -314,15 +495,142 @@ export class HudController {
       this.beaconArrow.classList.add('hidden');
     }
 
+    // Healing Zone Charge indicator (e.g. Thermal Hot-Spring in Frozen Tundra)
+    if (isPlaying && snapshot.healingZoneCharge > 0.02) {
+      const healRatio = Math.min(1, Math.max(0, snapshot.healingZoneCharge));
+      const pct = Math.round(healRatio * 100);
+      this.healZoneBanner.classList.remove('hidden');
+      this.healZoneLabel.textContent = this.formatHealZoneLabel(biomeCfg, pct);
+      this.healZoneFill.style.width = `${(healRatio * 100).toFixed(1)}%`;
+    } else {
+      this.healZoneBanner.classList.add('hidden');
+    }
+
     this.updateEdgeArrow(
       this.gateWarningArrow,
-      snapshot.phase === 'playing' ? snapshot.gateWarningScreenPos : null,
+      isPlaying ? snapshot.gateWarningScreenPos : null,
     );
   }
 
   public dispose(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.clearTimeout(this.toastTimeout);
+  }
+
+  private renderBiomeSelector(
+    selectedBiomeId: BiomeId,
+    clearedBiomes: BiomeId[],
+  ): void {
+    this.biomeSelector.innerHTML = '';
+    for (const biome of ACTIVE_BIOMES) {
+      const isSelected = biome.id === selectedBiomeId;
+      const isCleared = clearedBiomes.includes(biome.id);
+
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = isSelected ? 'biome-card selected' : 'biome-card';
+      card.dataset.biomeId = biome.id;
+      card.setAttribute('role', 'radio');
+      card.setAttribute('aria-checked', String(isSelected));
+      card.style.setProperty('--biome-accent', biome.accentHex);
+
+      const summary = `${shortKitTerm(biome.kitSummary.attack)} • ${shortKitTerm(biome.kitSummary.defense)} • ${shortKitTerm(biome.kitSummary.healing)}`;
+      card.title = `${biome.name} (${biome.heroName}) — ${summary}`;
+
+      const top = document.createElement('div');
+      top.className = 'biome-card-top';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'biome-name';
+      nameEl.textContent = biome.name;
+      top.appendChild(nameEl);
+
+      if (isCleared) {
+        const badge = document.createElement('span');
+        badge.className = 'biome-cleared-badge';
+        badge.textContent = '★ CLEARED';
+        top.appendChild(badge);
+      }
+
+      const heroEl = document.createElement('span');
+      heroEl.className = 'biome-hero';
+      heroEl.textContent = biome.heroName;
+
+      const kitEl = document.createElement('span');
+      kitEl.className = 'biome-kit';
+      kitEl.textContent = summary;
+
+      card.append(top, heroEl, kitEl);
+      card.addEventListener('click', () => {
+        this.callbacks.onSelectBiome(biome.id);
+      });
+      this.biomeSelector.appendChild(card);
+    }
+  }
+
+  private populateBiomeClearModal(snapshot: HudSnapshot): void {
+    this.biomeClearNameLabel.textContent = snapshot.biomeName;
+    this.biomeClearScoreLabel.textContent = snapshot.score.toLocaleString();
+    this.biomeClearLevelLabel.textContent = `LV ${snapshot.level}`;
+
+    const nextBiome = getNextBiome(snapshot.biomeId);
+    if (nextBiome) {
+      this.nextBiomePreview.classList.remove('hidden');
+      this.nextBiomePreview.style.setProperty(
+        '--next-accent',
+        nextBiome.accentHex,
+      );
+      this.nextBiomeNameLabel.textContent = nextBiome.name;
+      this.nextBiomeHeroLabel.textContent = nextBiome.heroName;
+      this.nextBiomeAttackLabel.textContent = nextBiome.kitSummary.attack;
+      this.nextBiomeDefenseLabel.textContent = nextBiome.kitSummary.defense;
+      this.nextBiomeHealingLabel.textContent = nextBiome.kitSummary.healing;
+    } else {
+      this.nextBiomePreview.classList.add('hidden');
+    }
+  }
+
+  private populateVictoryModal(snapshot: HudSnapshot): void {
+    this.victoryScoreLabel.textContent = snapshot.score.toLocaleString();
+    this.victoryBestLabel.textContent = snapshot.bestScore.toLocaleString();
+    this.victoryTimeLabel.textContent = formatTime(snapshot.elapsedSeconds);
+    this.victoryLevelLabel.textContent = `LV ${snapshot.level}`;
+
+    this.victoryRealmsContainer.innerHTML = '';
+    for (const biome of ACTIVE_BIOMES) {
+      const badge = document.createElement('span');
+      badge.className = 'victory-realm-badge';
+      badge.style.setProperty('--biome-accent', biome.accentHex);
+      badge.textContent = `★ ${biome.name}`;
+      this.victoryRealmsContainer.appendChild(badge);
+    }
+  }
+
+  private formatAegisLabel(
+    biome: BiomeConfig,
+    ready: boolean,
+    pct: number,
+  ): string {
+    if (biome.defenseStyle === 'frostAegis') {
+      return ready ? '❄ AEGIS READY' : `❄ AEGIS ${pct}%`;
+    }
+    if (biome.defenseStyle === 'whirlpoolMines') {
+      return ready ? '◈ HULL WARD READY' : `◈ HULL WARD ${pct}%`;
+    }
+    return ready ? '◈ SHIELD READY' : `◈ SHIELD ${pct}%`;
+  }
+
+  private formatHealZoneLabel(biome: BiomeConfig, pct: number): string {
+    if (biome.healingStyle === 'thermalSpring') {
+      return `♨ THAWING SPRING • ${pct}%`;
+    }
+    if (biome.healingStyle === 'oasisLotus') {
+      return `❀ OASIS SANCTUARY • ${pct}%`;
+    }
+    if (biome.healingStyle === 'salvageBarrel') {
+      return `⚓ REEF SALVAGE • ${pct}%`;
+    }
+    return `✚ HEALING ZONE • ${pct}%`;
   }
 
   private updateEdgeArrow(
@@ -367,29 +675,35 @@ export class HudController {
     upgrades: UpgradeLevels,
     evolutions?: HudSnapshot['evolutions'],
   ): void {
+    const biome = getBiomeConfig(this.activeBiomeId);
     container.innerHTML = '';
+
     if (evolutions?.solarRain) {
       const evo = document.createElement('span');
       evo.className = 'upgrade-chip evolved';
-      evo.textContent = '☀ SOLAR RAIN';
-      evo.title = 'Evolved Synergy: +2 Blazing Wide-Arc Sun-Arrows';
+      evo.textContent = `✦ ${biome.kitSummary.evolutionA.name.toUpperCase()}`;
+      evo.title = biome.kitSummary.evolutionA.desc;
       container.appendChild(evo);
     }
     if (evolutions?.blazingChakrams) {
       const evo = document.createElement('span');
       evo.className = 'upgrade-chip evolved';
-      evo.textContent = '🔥 CHAKRAMS';
-      evo.title = 'Evolved Synergy: Fast Golden Chakram Rings (2× Damage)';
+      evo.textContent = `◈ ${biome.kitSummary.evolutionB.name.toUpperCase()}`;
+      evo.title = biome.kitSummary.evolutionB.desc;
       container.appendChild(evo);
     }
+
     for (const meta of UPGRADE_CATALOG) {
       const lvl = upgrades[meta.id];
       if (lvl <= 0) continue;
+      const override = biome.upgradeOverrides[meta.id];
+      const icon = override?.icon ?? meta.icon;
+      const title = override?.title ?? meta.title;
       const chip = document.createElement('span');
       chip.className = 'upgrade-chip';
       chip.style.setProperty('--accent', meta.accent);
-      chip.textContent = `${meta.icon} ${lvl}`;
-      chip.title = `${meta.title} Lv.${lvl}`;
+      chip.textContent = `${icon} ${lvl}`;
+      chip.title = `${title} Lv.${lvl}`;
       container.appendChild(chip);
     }
   }
@@ -435,9 +749,27 @@ export class HudController {
     }
 
     if (event.code === 'Space' || event.code === 'Enter') {
+      if (event.target instanceof HTMLButtonElement) {
+        return;
+      }
+      const showcaseModal = document.getElementById('showcase-modal');
+      if (showcaseModal && !showcaseModal.classList.contains('hidden')) {
+        return;
+      }
+
       if (this.lastPhase === 'start') {
         this.callbacks.onStart();
       } else if (this.lastPhase === 'gameover') {
+        this.callbacks.onRestart();
+      } else if (
+        this.lastPhase === 'biomeClear' &&
+        performance.now() >= this.modalUnlockAt
+      ) {
+        this.callbacks.onAdvanceBiome();
+      } else if (
+        this.lastPhase === 'victory' &&
+        performance.now() >= this.modalUnlockAt
+      ) {
         this.callbacks.onRestart();
       }
     }

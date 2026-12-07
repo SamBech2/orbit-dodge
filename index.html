@@ -40,6 +40,11 @@
         <span class="gate-warning-tip">▲</span>
       </div>
 
+      <!-- Off-screen Realm Portal directional pointer -->
+      <div id="portal-arrow" class="portal-arrow hidden" aria-hidden="true">
+        <span class="portal-arrow-tip">▲</span>
+      </div>
+
       <!-- In-game HUD -->
       <div id="hud" class="hidden">
         <div class="hud-top">
@@ -49,6 +54,12 @@
               <span id="level-label" class="level-pill">LV 1</span>
               <div class="xp-track">
                 <div id="xp-fill" class="xp-fill"></div>
+              </div>
+            </div>
+            <div id="aegis-pill" class="aegis-pill hidden">
+              <span id="aegis-label" class="aegis-label">◈ AEGIS READY</span>
+              <div class="aegis-track">
+                <div id="aegis-fill" class="aegis-fill"></div>
               </div>
             </div>
             <div id="active-upgrades" class="active-upgrades"></div>
@@ -74,7 +85,7 @@
               </button>
             </div>
             <div class="stat-pill">
-              <span id="wave-label" class="stat-sub">WAVE 1</span>
+              <span id="wave-label" class="stat-sub">DESERT • WAVE 1/10</span>
               <span id="score-label" class="stat-main">0</span>
             </div>
             <div id="time-label" class="time-pill">0:00</div>
@@ -87,8 +98,21 @@
           </div>
         </div>
 
+        <div id="portal-banner" class="portal-banner hidden">
+          REALM PORTAL OPEN — ENTER TO ADVANCE
+        </div>
+
         <div id="beacon-banner" class="beacon-banner hidden">
           SUNSTONE BEACON ACTIVE
+        </div>
+
+        <div id="heal-zone-banner" class="heal-zone-banner hidden">
+          <span id="heal-zone-label" class="heal-zone-label"
+            >THAWING SPRING • 0%</span
+          >
+          <div class="heal-zone-track">
+            <div id="heal-zone-fill" class="heal-zone-fill"></div>
+          </div>
         </div>
 
         <div id="wave-toast" class="wave-toast hidden">WAVE 1</div>
@@ -96,18 +120,27 @@
 
       <!-- Start Screen -->
       <div id="start-screen" class="overlay">
-        <div class="panel">
-          <p class="eyebrow">3D SURVIVAL ARENA</p>
+        <div class="panel start-panel">
+          <p class="eyebrow">3D REALM SURVIVAL ARENA</p>
           <h1 class="game-title">Sunstone Arena</h1>
           <p class="subtitle">
-            Weave through canyon ruins, detonate <strong>Sunstone Urns</strong>,
-            chain streaks into <strong>Sunstone Fever</strong>, and charge the
-            golden <strong>Sunstone Beacon</strong> for 2× overdrive.
+            Master distinct realm kits, survive <strong>10 Waves</strong>, fell
+            each <strong>Biome Lord</strong>, and step through the
+            <strong>Realm Portal</strong> to conquer every arena.
           </p>
           <div class="controls-hint">
             <span><strong>Mobile:</strong> Drag anywhere to move</span>
-            <span><strong>Desktop:</strong> WASD / Arrows • Auto-aim • P to pause</span>
+            <span
+              ><strong>Desktop:</strong> WASD / Arrows • Auto-aim • P to
+              pause</span
+            >
           </div>
+          <div
+            id="biome-selector"
+            class="biome-selector"
+            role="radiogroup"
+            aria-label="Select starting realm"
+          ></div>
           <div class="start-actions">
             <button id="start-btn" type="button" class="primary-btn">
               Enter Arena
@@ -199,11 +232,98 @@
         </div>
       </div>
 
+      <!-- Wave 10 Realm Cleared Transition Modal -->
+      <div id="biome-clear-screen" class="overlay hidden">
+        <div class="panel realm-panel">
+          <p class="eyebrow">REALM CLEARED</p>
+          <h2 id="biome-clear-name" class="game-title">Sunstone Desert</h2>
+          <div class="summary-grid compact-grid">
+            <div class="summary-item">
+              <span class="summary-label">Current Score</span>
+              <strong id="biome-clear-score" class="summary-value">0</strong>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Carried Rank</span>
+              <strong id="biome-clear-level" class="summary-value">LV 1</strong>
+            </div>
+          </div>
+          <div id="next-biome-preview" class="next-biome-preview">
+            <p class="next-biome-eyebrow">NEXT REALM AHEAD</p>
+            <div class="next-biome-head">
+              <h3 id="next-biome-name" class="next-biome-name">Frozen Tundra</h3>
+              <span id="next-biome-hero" class="next-biome-hero"
+                >Frost Warden</span
+              >
+            </div>
+            <ul class="next-biome-kit">
+              <li>
+                <span class="kit-tag">ATK</span>
+                <span id="next-biome-attack"></span>
+              </li>
+              <li>
+                <span class="kit-tag">DEF</span>
+                <span id="next-biome-defense"></span>
+              </li>
+              <li>
+                <span class="kit-tag">HEAL</span>
+                <span id="next-biome-healing"></span>
+              </li>
+            </ul>
+          </div>
+          <button id="next-biome-btn" type="button" class="primary-btn">
+            Enter Next Realm
+          </button>
+        </div>
+      </div>
+
+      <!-- Grand Victory Modal -->
+      <div id="victory-screen" class="overlay hidden">
+        <div class="panel realm-panel victory-panel">
+          <p class="eyebrow">ALL REALMS CONQUERED</p>
+          <h2 class="game-title">Grand Victory</h2>
+          <p class="subtitle">
+            Every Biome Lord has fallen before you across Desert, Tundra, and
+            Open Sea.
+          </p>
+          <div id="victory-realms" class="victory-realms"></div>
+          <div class="summary-grid">
+            <div class="summary-item">
+              <span class="summary-label">Final Score</span>
+              <strong id="victory-score" class="summary-value">0</strong>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Best Score</span>
+              <strong id="victory-best" class="summary-value">0</strong>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Total Time</span>
+              <strong id="victory-time" class="summary-value">0:00</strong>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">Final Rank</span>
+              <strong id="victory-level" class="summary-value">LV 1</strong>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button id="victory-restart-btn" type="button" class="primary-btn">
+              Play Again
+            </button>
+            <button
+              id="victory-endless-btn"
+              type="button"
+              class="secondary-btn"
+            >
+              Replay from Desert
+            </button>
+          </div>
+        </div>
+      </div>
+
       <!-- Game Over Screen -->
       <div id="gameover-screen" class="overlay hidden">
         <div class="panel">
           <p class="eyebrow">RUN COMPLETE</p>
-          <h2 class="game-title">Fallen in the Sand</h2>
+          <h2 id="gameover-title" class="game-title">Fallen in the Arena</h2>
           <div class="summary-grid">
             <div class="summary-item">
               <span class="summary-label">Score</span>
