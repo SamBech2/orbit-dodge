@@ -87,10 +87,68 @@
             <span><strong>Mobile:</strong> Drag anywhere to move</span>
             <span><strong>Desktop:</strong> WASD / Arrows • Auto-aim • P to pause</span>
           </div>
-          <button id="start-btn" type="button" class="primary-btn">
-            Enter Arena
-          </button>
+          <div class="start-actions">
+            <button id="start-btn" type="button" class="primary-btn">
+              Enter Arena
+            </button>
+            <button id="showcase-open-btn" type="button" class="secondary-btn">
+              Characters &amp; Bestiary (3D)
+            </button>
+          </div>
           <p id="start-best-score" class="best-line"></p>
+        </div>
+      </div>
+
+      <!-- 3D Character Showcase Modal -->
+      <div id="showcase-modal" class="overlay hidden">
+        <div class="panel showcase-panel">
+          <div class="showcase-header">
+            <div>
+              <span id="showcase-faction" class="showcase-faction">HERO</span>
+              <h2 id="showcase-name" class="showcase-name">Dune Ranger</h2>
+              <p id="showcase-role" class="showcase-role"></p>
+            </div>
+            <button
+              id="showcase-close-btn"
+              type="button"
+              class="icon-btn"
+              aria-label="Close character showcase"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div class="showcase-stage">
+            <canvas id="showcase-canvas"></canvas>
+            <button
+              id="showcase-prev-btn"
+              type="button"
+              class="stage-nav prev"
+              aria-label="Previous character"
+            >
+              ‹
+            </button>
+            <button
+              id="showcase-next-btn"
+              type="button"
+              class="stage-nav next"
+              aria-label="Next character"
+            >
+              ›
+            </button>
+            <button
+              id="showcase-anim-btn"
+              type="button"
+              class="stage-anim-btn"
+            >
+              Anim: Active
+            </button>
+            <span class="stage-hint">Drag to spin 360°</span>
+          </div>
+
+          <div id="showcase-pills" class="roster-pills"></div>
+          <p id="showcase-desc" class="showcase-desc"></p>
+          <p id="showcase-stats" class="showcase-stats"></p>
         </div>
       </div>
 
