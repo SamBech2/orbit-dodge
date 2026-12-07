@@ -495,12 +495,14 @@ export class HudController {
       this.beaconArrow.classList.add('hidden');
     }
 
-    // Healing Zone Charge indicator (e.g. Thermal Hot-Spring in Frozen Tundra)
+    // Healing Zone Charge indicator (Thermal Hot-Spring in Tundra / Wind Chimes in Alpine)
     if (isPlaying && snapshot.healingZoneCharge > 0.02) {
       const healRatio = Math.min(1, Math.max(0, snapshot.healingZoneCharge));
-      const pct = Math.round(healRatio * 100);
       this.healZoneBanner.classList.remove('hidden');
-      this.healZoneLabel.textContent = this.formatHealZoneLabel(biomeCfg, pct);
+      this.healZoneLabel.textContent = this.formatHealZoneLabel(
+        snapshot.biomeId,
+        healRatio,
+      );
       this.healZoneFill.style.width = `${(healRatio * 100).toFixed(1)}%`;
     } else {
       this.healZoneBanner.classList.add('hidden');
@@ -620,17 +622,12 @@ export class HudController {
     return ready ? '◈ SHIELD READY' : `◈ SHIELD ${pct}%`;
   }
 
-  private formatHealZoneLabel(biome: BiomeConfig, pct: number): string {
-    if (biome.healingStyle === 'thermalSpring') {
-      return `♨ THAWING SPRING • ${pct}%`;
+  private formatHealZoneLabel(biomeId: BiomeId, healRatio: number): string {
+    if (biomeId === 'alpine') {
+      return `WIND CHIMES • ${Math.round(healRatio * 3)}/3`;
     }
-    if (biome.healingStyle === 'oasisLotus') {
-      return `❀ OASIS SANCTUARY • ${pct}%`;
-    }
-    if (biome.healingStyle === 'salvageBarrel') {
-      return `⚓ REEF SALVAGE • ${pct}%`;
-    }
-    return `✚ HEALING ZONE • ${pct}%`;
+    const pct = Math.round(healRatio * 100);
+    return `THAWING SPRING • ${pct}%`;
   }
 
   private updateEdgeArrow(

@@ -21,6 +21,7 @@ import {
 } from '../game/constants';
 import { getGlowSpriteTexture } from '../game/textures';
 import type {
+  DefenseStyle,
   InputVector,
   UpgradeId,
   UpgradeLevels,
@@ -33,6 +34,7 @@ export interface ShieldOrbPosition {
   z: number;
   radius: number;
   damage: number;
+  appliesVenom: boolean;
 }
 
 export interface WhirlpoolMineBlast {
@@ -40,6 +42,11 @@ export interface WhirlpoolMineBlast {
   z: number;
   radius: number;
   damage: number;
+}
+
+export interface ZephyrDeflectPulse {
+  radius: number;
+  pushForce: number;
 }
 
 export interface AegisState {
@@ -57,7 +64,7 @@ export interface AegisAbsorbResult {
 export interface NovaPulseResult {
   radius: number;
   damage: number;
-  kind: 'sun' | 'frost' | 'naval';
+  kind: 'sun' | 'frost' | 'naval' | 'venom' | 'lightning';
 }
 
 interface ActiveDustPuff {
@@ -127,7 +134,7 @@ export class Player {
   private readonly targetReticle: THREE.Mesh;
   private readonly targetReticleMat: THREE.MeshBasicMaterial;
 
-  // Desert: Orbiting Sun-Shields / Blazing Chakrams
+  // Desert / Rainforest / Alpine: Orbiting Shield Orbs / Bramble Vines / Zephyr Cyclone Rings
   private readonly shieldGroup = new THREE.Group();
   private readonly shieldOrbs: THREE.Object3D[] = [];
   private readonly shieldGeo: THREE.OctahedronGeometry;
@@ -135,6 +142,27 @@ export class Player {
   private readonly chakramGeo: THREE.TorusGeometry;
   private readonly chakramMat: THREE.MeshStandardMaterial;
   private readonly chakramGlowMat: THREE.SpriteMaterial;
+
+  // Rainforest: Bramble Vines / Venom Crown shared geometries & materials
+  private readonly vineRingGeo: THREE.TorusGeometry;
+  private readonly vineThornGeo: THREE.ConeGeometry;
+  private readonly vineMat: THREE.MeshStandardMaterial;
+  private readonly vineThornMat: THREE.MeshStandardMaterial;
+  private readonly vineGlowMat: THREE.SpriteMaterial;
+
+  // Alpine: Zephyr Gust Barrier / Cyclone Ward shared geometries, aura & pulse ring
+  private readonly zephyrRingGeo: THREE.TorusGeometry;
+  private readonly zephyrInnerGeo: THREE.TorusGeometry;
+  private readonly zephyrMat: THREE.MeshStandardMaterial;
+  private readonly zephyrGoldMat: THREE.MeshStandardMaterial;
+  private readonly zephyrGlowMat: THREE.SpriteMaterial;
+  private readonly zephyrAuraGroup = new THREE.Group();
+  private readonly zephyrAuraRing: THREE.Mesh;
+  private readonly zephyrAuraMat: THREE.MeshBasicMaterial;
+  private readonly zephyrBandMesh: THREE.Mesh;
+  private readonly zephyrBandMat: THREE.MeshBasicMaterial;
+  private readonly zephyrPulseRing: THREE.Mesh;
+  private readonly zephyrPulseMat: THREE.MeshBasicMaterial;
 
   // Tundra: Permafrost Aegis faceted crystal dome
   private readonly frostDomeGroup = new THREE.Group();
@@ -178,6 +206,7 @@ export class Player {
   private stridePitch = 0;
   private hasActiveTarget = false;
   private chakramsEvolvedVisual = false;
+  private shieldVisualStyle: DefenseStyle = 'orbitShield';
 
   private invulnTimer = 0;
   private hitFlashTimer = 0;
@@ -197,6 +226,11 @@ export class Player {
 
   // Whirlpool Mine dropper cooldown (Waterworld)
   private mineDropCooldown = 1.6;
+
+  // Periodic Cyclone Deflect Pulse (Alpine Valley)
+  private zephyrDeflectCooldown = 2.4;
+  private zephyrPulseTimer = 0;
+  private zephyrPulseRadius = 4.6;
 
   // Radial Nova pulse
   private novaCooldown = 2.5;
@@ -278,7 +312,114 @@ export class Player {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
+
+    // Rainforest: Bramble Vines / Venom Crown shared geometries & materials
+    this.vineRingGeo = new THREE.TorusGeometry(0.34, 0.065, 7, 18);
+    this.vineThornGeo = new THREE.ConeGeometry(0.065, 0.22, 5);
+    this.vineMat = new THREE.MeshStandardMaterial({
+      color: 0x3be082,
+      emissive: 0x1ea85a,
+      emissiveIntensity: 0.55,
+      roughness: 0.34,
+      metalness: 0.25,
+    });
+    this.vineThornMat = new THREE.MeshStandardMaterial({
+      color: 0xd8ff72,
+      emissive: 0x76e842,
+      emissiveIntensity: 0.65,
+      roughness: 0.26,
+      metalness: 0.45,
+    });
+    this.vineGlowMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: 0x52f28e,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    // Alpine: Zephyr Gust Barrier / Cyclone Ward shared geometries & materials
+    this.zephyrRingGeo = new THREE.TorusGeometry(0.36, 0.055, 8, 22);
+    this.zephyrInnerGeo = new THREE.TorusGeometry(0.22, 0.032, 6, 16);
+    this.zephyrMat = new THREE.MeshStandardMaterial({
+      color: 0x8ce8ff,
+      emissive: 0x46b8ff,
+      emissiveIntensity: 0.72,
+      roughness: 0.2,
+      metalness: 0.45,
+    });
+    this.zephyrGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xffe48f,
+      emissive: 0xffbf47,
+      emissiveIntensity: 0.68,
+      roughness: 0.22,
+      metalness: 0.62,
+    });
+    this.zephyrGlowMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: 0x7ae2ff,
+      transparent: true,
+      opacity: 0.68,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
     this.group.add(this.shieldGroup);
+
+    // Alpine: Ambient swirling wind aura around hero
+    this.zephyrAuraMat = new THREE.MeshBasicMaterial({
+      map: getRuneCircleTexture(),
+      color: 0x7ae2ff,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.zephyrAuraRing = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.65, 2.65),
+      this.zephyrAuraMat,
+    );
+    this.zephyrAuraRing.rotation.x = -Math.PI / 2;
+    this.zephyrAuraRing.position.y = 0.06;
+
+    this.zephyrBandMat = new THREE.MeshBasicMaterial({
+      color: 0xffe08a,
+      transparent: true,
+      opacity: 0.36,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.zephyrBandMesh = new THREE.Mesh(
+      new THREE.RingGeometry(1.02, 1.18, 36),
+      this.zephyrBandMat,
+    );
+    this.zephyrBandMesh.rotation.x = -Math.PI / 2;
+    this.zephyrBandMesh.position.y = 0.075;
+
+    this.zephyrAuraGroup.add(this.zephyrAuraRing, this.zephyrBandMesh);
+    this.zephyrAuraGroup.visible = false;
+    this.group.add(this.zephyrAuraGroup);
+
+    // Alpine: Expanding Cyclone Deflect Pulse visual ring
+    this.zephyrPulseMat = new THREE.MeshBasicMaterial({
+      color: 0x7ee6ff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.zephyrPulseRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.74, 1.0, 48),
+      this.zephyrPulseMat,
+    );
+    this.zephyrPulseRing.rotation.x = -Math.PI / 2;
+    this.zephyrPulseRing.position.y = 0.11;
+    this.zephyrPulseRing.visible = false;
+    scene.add(this.zephyrPulseRing);
 
     // Permafrost Aegis faceted crystal dome (Tundra)
     const domeGeo = new THREE.IcosahedronGeometry(1.12, 1);
@@ -470,6 +611,12 @@ export class Player {
     } else if (config.defenseStyle === 'whirlpoolMines') {
       this.novaRingMat.color.setHex(0x4ef0dc);
       this.muzzleFlashMat.color.setHex(0xffb554);
+    } else if (config.defenseStyle === 'thornVines') {
+      this.novaRingMat.color.setHex(0x52f28e);
+      this.muzzleFlashMat.color.setHex(0xb8ff9e);
+    } else if (config.defenseStyle === 'zephyrDeflect') {
+      this.novaRingMat.color.setHex(0x7ae2ff);
+      this.muzzleFlashMat.color.setHex(0xfff0b5);
     } else {
       this.novaRingMat.color.setHex(PALETTE.goldPickup);
       this.muzzleFlashMat.color.setHex(0xffe9b5);
@@ -486,13 +633,17 @@ export class Player {
     this.clearDustPuffs();
     this.clearWhirlpoolMines();
 
-    // Configure defense visuals & reset Aegis state ready
+    // Configure defense visuals & reset Aegis / Zephyr state ready
     this.aegisReady = true;
     this.aegisTimer = 0;
     this.mineDropCooldown = 1.6;
-    this.shieldGroup.visible = config.defenseStyle === 'orbitShield';
+    this.zephyrDeflectCooldown = 2.4;
+    this.zephyrPulseTimer = 0;
+    this.zephyrPulseRing.visible = false;
+    this.shieldGroup.visible = this.usesOrbitingShields();
     this.frostDomeGroup.visible = config.defenseStyle === 'frostAegis';
     this.hullShieldGroup.visible = config.defenseStyle === 'whirlpoolMines';
+    this.zephyrAuraGroup.visible = config.defenseStyle === 'zephyrDeflect';
     this.syncShieldOrbs();
     this.updateDefenseVisuals(0);
   }
@@ -520,6 +671,8 @@ export class Player {
     this.novaRing.visible = false;
     this.aegisShatterTimer = 0;
     this.aegisShatterRing.visible = false;
+    this.zephyrPulseTimer = 0;
+    this.zephyrPulseRing.visible = false;
     this.targetReticle.visible = false;
     this.characterPivot.visible = true;
     this.characterPivot.rotation.set(0, 0, 0);
@@ -554,6 +707,9 @@ export class Player {
     this.aegisShatterTimer = 0;
     this.aegisShatterRing.visible = false;
     this.mineDropCooldown = 1.6;
+    this.zephyrDeflectCooldown = 2.4;
+    this.zephyrPulseTimer = 0;
+    this.zephyrPulseRing.visible = false;
     this.novaCooldown = 2.5;
     this.novaAnimTimer = 0;
     this.novaRing.visible = false;
@@ -600,6 +756,17 @@ export class Player {
         this.upgrades.orbitShield === 1
       ) {
         this.mineDropCooldown = Math.min(this.mineDropCooldown, 0.45);
+      }
+      if (
+        id === 'orbitShield' &&
+        this.biomeConfig.defenseStyle === 'zephyrDeflect'
+      ) {
+        this.zephyrDeflectCooldown = Math.min(
+          this.zephyrDeflectCooldown,
+          this.upgrades.orbitShield === 1
+            ? 0.65
+            : this.getZephyrDeflectInterval(),
+        );
       }
       this.syncShieldOrbs();
     } else if (id === 'vitality') {
@@ -739,19 +906,57 @@ export class Player {
     return { absorbed: true, kind, radius: blastRadius };
   }
 
+  private usesOrbitingShields(): boolean {
+    const style = this.biomeConfig.defenseStyle;
+    return (
+      style === 'orbitShield' ||
+      style === 'thornVines' ||
+      style === 'zephyrDeflect'
+    );
+  }
+
+  private getZephyrDeflectInterval(): number {
+    if (this.upgrades.orbitShield <= 0) {
+      return 6.2;
+    }
+    return Math.max(2.6, 5.8 - this.upgrades.orbitShield * 0.7);
+  }
+
+  private triggerZephyrPulseVisual(radius: number): void {
+    this.zephyrPulseRadius = radius;
+    this.zephyrPulseTimer = 0.38;
+    this.zephyrPulseRing.position.set(this.position.x, 0.11, this.position.z);
+    this.zephyrPulseRing.scale.setScalar(0.6);
+    this.zephyrPulseRing.visible = true;
+  }
+
   /**
    * Periodic radial Nova pulse adapted to the active biome defense style:
    * - Desert: Sunstone Nova (`kind: 'sun'`)
    * - Tundra: Glacial Ring (`kind: 'frost'`, also fires a free slow pulse every 6.5s once orbitShield >= 1)
+   * - Rainforest: Spore Burst (`kind: 'venom'`)
+   * - Alpine: Cyclone Pulse (`kind: 'lightning'`)
    * - Waterworld: Tidal Surge (`kind: 'naval'`)
    */
   public updateNovaReady(dt: number): NovaPulseResult | null {
-    const kind: 'sun' | 'frost' | 'naval' =
-      this.biomeConfig.defenseStyle === 'frostAegis'
-        ? 'frost'
-        : this.biomeConfig.defenseStyle === 'whirlpoolMines'
-          ? 'naval'
-          : 'sun';
+    let kind: NovaPulseResult['kind'] = 'sun';
+    switch (this.biomeConfig.defenseStyle) {
+      case 'frostAegis':
+        kind = 'frost';
+        break;
+      case 'whirlpoolMines':
+        kind = 'naval';
+        break;
+      case 'thornVines':
+        kind = 'venom';
+        break;
+      case 'zephyrDeflect':
+        kind = 'lightning';
+        break;
+      default:
+        kind = 'sun';
+        break;
+    }
 
     if (this.upgrades.sunstoneNova > 0) {
       this.novaCooldown -= dt;
@@ -781,6 +986,32 @@ export class Player {
     }
 
     return null;
+  }
+
+  /**
+   * Alpine Valley Defense: periodically expands a shimmering sky-cyan wind ring
+   * around the hero so `engine.ts` can deflect/destroy enemy projectiles and shove
+   * swarming foes back. Triggers even at Lv 0 (6.2s) and gets faster & wider with
+   * `orbitShield` ranks and Cyclone Ward evolution.
+   */
+  public updateZephyrDeflect(dt: number): ZephyrDeflectPulse | null {
+    if (this.biomeConfig.defenseStyle !== 'zephyrDeflect') {
+      return null;
+    }
+
+    this.zephyrDeflectCooldown -= dt;
+    if (this.zephyrDeflectCooldown > 0) {
+      return null;
+    }
+
+    const evolved = this.hasBlazingChakrams();
+    this.zephyrDeflectCooldown = this.getZephyrDeflectInterval();
+    const radius =
+      4.6 + this.upgrades.orbitShield * 0.65 + (evolved ? 1.1 : 0);
+    const pushForce =
+      9.5 + this.upgrades.orbitShield * 1.6 + (evolved ? 2.5 : 0);
+    this.triggerZephyrPulseVisual(radius);
+    return { radius, pushForce };
   }
 
   /**
@@ -1114,6 +1345,19 @@ export class Player {
       }
     }
 
+    // Alpine Cyclone Deflect Pulse shimmering wind ring expansion
+    if (this.zephyrPulseTimer > 0) {
+      this.zephyrPulseTimer = Math.max(0, this.zephyrPulseTimer - dt);
+      const progress = 1 - this.zephyrPulseTimer / 0.38;
+      const currentR = 0.6 + progress * this.zephyrPulseRadius;
+      this.zephyrPulseRing.scale.setScalar(currentR);
+      this.zephyrPulseRing.rotation.z += dt * 4.5;
+      this.zephyrPulseMat.opacity = (1 - progress) * 0.84;
+      if (this.zephyrPulseTimer <= 0) {
+        this.zephyrPulseRing.visible = false;
+      }
+    }
+
     // Hit flash & invulnerability blink
     if (this.hitFlashTimer > 0) {
       this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
@@ -1141,7 +1385,7 @@ export class Player {
   }
 
   public getShieldOrbPositions(): ShieldOrbPosition[] {
-    if (this.biomeConfig.defenseStyle !== 'orbitShield') {
+    if (!this.usesOrbitingShields()) {
       return [];
     }
     const count = this.shieldOrbs.length;
@@ -1150,6 +1394,7 @@ export class Player {
     const orbitR = evolved ? 2.5 : this.baseShieldOrbitRadius;
     const hitR = evolved ? 0.56 : this.baseShieldOrbRadius;
     const dmg = evolved ? 2 : 1;
+    const appliesVenom = this.biomeConfig.defenseStyle === 'thornVines';
 
     const result: ShieldOrbPosition[] = [];
     for (let i = 0; i < count; i++) {
@@ -1159,6 +1404,7 @@ export class Player {
         z: this.position.z + Math.sin(a) * orbitR,
         radius: hitR,
         damage: dmg,
+        appliesVenom,
       });
     }
     return result;
@@ -1173,6 +1419,7 @@ export class Player {
     this.scene.remove(this.group);
     this.scene.remove(this.novaRing);
     this.scene.remove(this.aegisShatterRing);
+    this.scene.remove(this.zephyrPulseRing);
     this.scene.remove(this.targetReticle);
 
     this.muzzleFlash.geometry.dispose();
@@ -1189,6 +1436,24 @@ export class Player {
     this.chakramGeo.dispose();
     this.chakramMat.dispose();
     this.chakramGlowMat.dispose();
+
+    this.vineRingGeo.dispose();
+    this.vineThornGeo.dispose();
+    this.vineMat.dispose();
+    this.vineThornMat.dispose();
+    this.vineGlowMat.dispose();
+
+    this.zephyrRingGeo.dispose();
+    this.zephyrInnerGeo.dispose();
+    this.zephyrMat.dispose();
+    this.zephyrGoldMat.dispose();
+    this.zephyrGlowMat.dispose();
+    this.zephyrAuraRing.geometry.dispose();
+    this.zephyrAuraMat.dispose();
+    this.zephyrBandMesh.geometry.dispose();
+    this.zephyrBandMat.dispose();
+    this.zephyrPulseRing.geometry.dispose();
+    this.zephyrPulseMat.dispose();
 
     this.frostDomeMesh.geometry.dispose();
     this.frostDomeMat.dispose();
@@ -1217,17 +1482,45 @@ export class Player {
   private updateDefenseVisuals(dt: number): void {
     this.defenseAnimPhase += dt * 2.4;
 
-    if (this.biomeConfig.defenseStyle === 'orbitShield') {
+    if (this.usesOrbitingShields()) {
+      const style = this.biomeConfig.defenseStyle;
       const evolved = this.hasBlazingChakrams();
-      this.shieldAngle += dt * (evolved ? 4.8 : 3.2);
+      const orbitSpeed =
+        style === 'zephyrDeflect'
+          ? evolved
+            ? 5.6
+            : 3.9
+          : evolved
+            ? 4.8
+            : 3.2;
+      this.shieldAngle += dt * orbitSpeed;
       this.shieldGroup.rotation.y = this.shieldAngle - this.facingAngle;
       for (const orb of this.shieldOrbs) {
-        if (evolved) {
-          orb.rotation.y += dt * 9.5;
+        if (evolved || style === 'thornVines' || style === 'zephyrDeflect') {
+          orb.rotation.y += dt * (evolved ? 9.5 : 5.2);
+          if (style === 'zephyrDeflect') {
+            orb.rotation.z = Math.sin(this.defenseAnimPhase * 1.6) * 0.24;
+          }
         } else {
           orb.rotation.y += dt * 3.5;
           orb.rotation.x += dt * 2.1;
         }
+      }
+
+      if (style === 'zephyrDeflect') {
+        const interval = this.getZephyrDeflectInterval();
+        const charge = THREE.MathUtils.clamp(
+          1 - this.zephyrDeflectCooldown / interval,
+          0,
+          1,
+        );
+        this.zephyrAuraRing.rotation.z += dt * (1.8 + charge * 2.6);
+        const s =
+          0.86 + charge * 0.24 + Math.sin(this.defenseAnimPhase * 2.2) * 0.04;
+        this.zephyrAuraRing.scale.setScalar(s);
+        this.zephyrAuraMat.opacity = 0.22 + charge * 0.34;
+        this.zephyrBandMesh.rotation.z -= dt * (2.2 + charge * 1.8);
+        this.zephyrBandMat.opacity = 0.26 + charge * 0.32;
       }
       return;
     }
@@ -1352,8 +1645,23 @@ export class Player {
           });
         } else {
           this.dustSpawnTimer = this.speedSurgeTimer > 0 ? 0.08 : 0.13;
+          let dustColor: number;
+          if (this.speedSurgeTimer > 0) {
+            dustColor =
+              this.biomeConfig.id === 'alpine'
+                ? 0x9ce8ff
+                : this.biomeConfig.id === 'rainforest'
+                  ? 0x7eff9e
+                  : 0x8ef2cf;
+          } else if (this.biomeConfig.id === 'rainforest') {
+            dustColor = Math.random() > 0.42 ? 0x62d884 : 0xd8c46a;
+          } else if (this.biomeConfig.id === 'alpine') {
+            dustColor = Math.random() > 0.45 ? 0xeef6ff : 0x9ad4ff;
+          } else {
+            dustColor = 0xf4d2a0;
+          }
           const mat = new THREE.MeshBasicMaterial({
-            color: this.speedSurgeTimer > 0 ? 0x8ef2cf : 0xf4d2a0,
+            color: dustColor,
             transparent: true,
             opacity: 0.55,
             depthWrite: false,
@@ -1479,8 +1787,98 @@ export class Player {
     this.whirlpoolMines.length = 0;
   }
 
+  private buildShieldOrbVisual(
+    style: DefenseStyle,
+    evolved: boolean,
+  ): THREE.Object3D {
+    if (style === 'thornVines') {
+      const vineGroup = new THREE.Group();
+      const ring = new THREE.Mesh(
+        evolved ? this.chakramGeo : this.vineRingGeo,
+        this.vineMat,
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.castShadow = true;
+      vineGroup.add(ring);
+
+      const thornCount = evolved ? 6 : 4;
+      const thornDist = evolved ? 0.5 : 0.4;
+      for (let k = 0; k < thornCount; k++) {
+        const angle = (k / thornCount) * Math.PI * 2;
+        const thorn = new THREE.Mesh(this.vineThornGeo, this.vineThornMat);
+        thorn.position.set(
+          Math.cos(angle) * thornDist,
+          0,
+          Math.sin(angle) * thornDist,
+        );
+        thorn.rotation.set(0, -angle, -Math.PI / 2);
+        if (evolved) {
+          thorn.scale.setScalar(1.22);
+        }
+        vineGroup.add(thorn);
+      }
+
+      if (evolved) {
+        const core = new THREE.Mesh(this.shieldGeo, this.vineThornMat);
+        core.scale.setScalar(0.54);
+        vineGroup.add(core);
+      }
+
+      const halo = new THREE.Sprite(this.vineGlowMat);
+      halo.scale.setScalar(evolved ? 1.65 : 1.18);
+      vineGroup.add(halo);
+      return vineGroup;
+    }
+
+    if (style === 'zephyrDeflect') {
+      const zephyrGroup = new THREE.Group();
+      const outerRing = new THREE.Mesh(
+        evolved ? this.chakramGeo : this.zephyrRingGeo,
+        this.zephyrMat,
+      );
+      outerRing.rotation.x = Math.PI / 2;
+      outerRing.castShadow = true;
+      zephyrGroup.add(outerRing);
+
+      const innerHoop = new THREE.Mesh(
+        evolved ? this.zephyrRingGeo : this.zephyrInnerGeo,
+        this.zephyrGoldMat,
+      );
+      innerHoop.rotation.set(Math.PI * 0.34, 0, evolved ? Math.PI * 0.18 : 0);
+      zephyrGroup.add(innerHoop);
+
+      if (evolved) {
+        const core = new THREE.Mesh(this.shieldGeo, this.zephyrGoldMat);
+        core.scale.setScalar(0.48);
+        zephyrGroup.add(core);
+      }
+
+      const halo = new THREE.Sprite(this.zephyrGlowMat);
+      halo.scale.setScalar(evolved ? 1.65 : 1.22);
+      zephyrGroup.add(halo);
+      return zephyrGroup;
+    }
+
+    if (evolved) {
+      const chakramGroup = new THREE.Group();
+      const ring = new THREE.Mesh(this.chakramGeo, this.chakramMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.castShadow = true;
+      const core = new THREE.Mesh(this.shieldGeo, this.shieldMat);
+      core.scale.setScalar(0.55);
+      const halo = new THREE.Sprite(this.chakramGlowMat);
+      halo.scale.set(1.55, 1.55, 1);
+      chakramGroup.add(ring, core, halo);
+      return chakramGroup;
+    }
+
+    const orb = new THREE.Mesh(this.shieldGeo, this.shieldMat);
+    orb.castShadow = true;
+    return orb;
+  }
+
   private syncShieldOrbs(): void {
-    if (this.biomeConfig.defenseStyle !== 'orbitShield') {
+    if (!this.usesOrbitingShields()) {
       for (const orb of this.shieldOrbs) {
         this.shieldGroup.remove(orb);
       }
@@ -1490,16 +1888,21 @@ export class Player {
     }
 
     this.shieldGroup.visible = true;
+    const style = this.biomeConfig.defenseStyle;
     const desired = this.upgrades.orbitShield;
     const evolved = this.hasBlazingChakrams();
 
-    // If evolution state changed, rebuild meshes cleanly
-    if (evolved !== this.chakramsEvolvedVisual) {
+    // If evolution state or defense style changed, rebuild meshes cleanly
+    if (
+      evolved !== this.chakramsEvolvedVisual ||
+      style !== this.shieldVisualStyle
+    ) {
       for (const orb of this.shieldOrbs) {
         this.shieldGroup.remove(orb);
       }
       this.shieldOrbs.length = 0;
       this.chakramsEvolvedVisual = evolved;
+      this.shieldVisualStyle = style;
     }
 
     while (this.shieldOrbs.length > desired) {
@@ -1507,24 +1910,9 @@ export class Player {
       if (orb) this.shieldGroup.remove(orb);
     }
     while (this.shieldOrbs.length < desired) {
-      if (evolved) {
-        const chakramGroup = new THREE.Group();
-        const ring = new THREE.Mesh(this.chakramGeo, this.chakramMat);
-        ring.rotation.x = Math.PI / 2;
-        ring.castShadow = true;
-        const core = new THREE.Mesh(this.shieldGeo, this.shieldMat);
-        core.scale.setScalar(0.55);
-        const halo = new THREE.Sprite(this.chakramGlowMat);
-        halo.scale.set(1.55, 1.55, 1);
-        chakramGroup.add(ring, core, halo);
-        this.shieldGroup.add(chakramGroup);
-        this.shieldOrbs.push(chakramGroup);
-      } else {
-        const orb = new THREE.Mesh(this.shieldGeo, this.shieldMat);
-        orb.castShadow = true;
-        this.shieldGroup.add(orb);
-        this.shieldOrbs.push(orb);
-      }
+      const orbVisual = this.buildShieldOrbVisual(style, evolved);
+      this.shieldGroup.add(orbVisual);
+      this.shieldOrbs.push(orbVisual);
     }
 
     const orbitR = evolved ? 2.5 : this.baseShieldOrbitRadius;

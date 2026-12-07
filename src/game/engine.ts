@@ -501,7 +501,7 @@ export class GameEngine {
       this.triggerBeaconShockwave();
     }
 
-    // Periodic Nova / Glacial Ring / Tidal Surge pulse
+    // Periodic Nova / Glacial Ring / Spore Burst / Cyclone Pulse / Tidal Surge pulse
     const nova = this.player.updateNovaReady(dt);
     if (nova) {
       if (nova.kind === 'frost') {
@@ -511,6 +511,41 @@ export class GameEngine {
           nova.radius,
           3.0,
         );
+      } else if (nova.kind === 'venom') {
+        this.enemies.venomEnemiesInRadius(
+          this.player.position.x,
+          this.player.position.z,
+          nova.radius,
+          3.4,
+        );
+        this.enemies.spawnImpactRing(
+          this.player.position.x,
+          this.player.position.z,
+          0x46c992,
+          nova.radius,
+        );
+      } else if (nova.kind === 'lightning') {
+        this.enemies.spawnImpactRing(
+          this.player.position.x,
+          this.player.position.z,
+          0x6ec8ff,
+          nova.radius,
+        );
+        const arcTargets = this.enemies.findNearbyExcluding(
+          this.player.position.x,
+          this.player.position.z,
+          nova.radius,
+          new Set<number>(),
+          4,
+        );
+        for (const arcTarget of arcTargets) {
+          this.projectiles.spawnLightningArc(
+            this.player.position.x,
+            this.player.position.z,
+            arcTarget.x,
+            arcTarget.z,
+          );
+        }
       }
       if (nova.damage > 0) {
         this.triggerRadialShockwave(
@@ -534,6 +569,59 @@ export class GameEngine {
       }
       this.audio.playBeaconBurst();
       this.arena.addShake(0.22);
+    }
+
+    // Alpine Valley Zephyr Gust Barrier — periodic Cyclone Deflect Pulse
+    const zephyr = this.player.updateZephyrDeflect(dt);
+    if (zephyr) {
+      const px = this.player.position.x;
+      const pz = this.player.position.z;
+      const rSq = zephyr.radius * zephyr.radius;
+      let deflectedCount = 0;
+
+      for (let i = this.enemies.enemyProjectiles.length - 1; i >= 0; i--) {
+        const ep = this.enemies.enemyProjectiles[i];
+        const dx = ep.x - px;
+        const dz = ep.z - pz;
+        const hitR = zephyr.radius + ep.radius;
+        if (dx * dx + dz * dz <= hitR * hitR) {
+          this.enemies.spawnImpactRing(ep.x, ep.z, 0x7ae2ff, 1.45);
+          this.enemies.removeEnemyProjectileAt(i);
+          deflectedCount += 1;
+        }
+      }
+
+      if (deflectedCount > 0) {
+        this.spawnWorldPopup(px, 1.85, pz, 'GUST DEFLECT!', 'gold');
+      }
+
+      for (let i = this.enemies.enemies.length - 1; i >= 0; i--) {
+        const enemy = this.enemies.enemies[i];
+        const dx = enemy.x - px;
+        const dz = enemy.z - pz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq <= rSq) {
+          const dist = Math.sqrt(dSq) || 1;
+          const ex = enemy.x;
+          const ez = enemy.z;
+          const kind = enemy.kind;
+          const score = enemy.score;
+          const xp = enemy.xp;
+          const isRealmBoss = enemy.isRealmBoss;
+          const killed = this.enemies.damageEnemy(
+            enemy,
+            1,
+            (dx / dist) * zephyr.pushForce,
+            (dz / dist) * zephyr.pushForce,
+          );
+          if (killed) {
+            this.handleEnemyKilled(ex, ez, kind, score, xp, isRealmBoss);
+          }
+        }
+      }
+
+      this.audio.playBeaconBurst();
+      this.arena.addShake(0.18);
     }
 
     // Waterworld Whirlpool Sea Mines
@@ -659,6 +747,19 @@ export class GameEngine {
           );
           this.enemies.queuePackAt('jackal', this.wave, sx, sz, 3);
         },
+        onVenomTick: (enemy, damage) => {
+          const ex = enemy.x;
+          const ez = enemy.z;
+          const kind = enemy.kind;
+          const score = enemy.score;
+          const xp = enemy.xp;
+          const isRealmBoss = enemy.isRealmBoss;
+          this.enemies.spawnImpactRing(ex, ez, 0x4ef57c, enemy.radius * 1.45);
+          const killed = this.enemies.damageEnemy(enemy, damage, 0, 0);
+          if (killed) {
+            this.handleEnemyKilled(ex, ez, kind, score, xp, isRealmBoss);
+          }
+        },
       },
     );
     this.projectiles.update(dt);
@@ -692,6 +793,16 @@ export class GameEngine {
         interactResult.healPos.z,
         interactResult.healLabel,
         'heal',
+      );
+    } else if (interactResult.chimeEvent) {
+      this.audio.playPickup(true);
+      this.player.triggerPop(1.14);
+      this.spawnWorldPopup(
+        interactResult.chimeEvent.x,
+        1.6,
+        interactResult.chimeEvent.z,
+        `WIND CHIME • ${interactResult.chimeEvent.count}/${interactResult.chimeEvent.total}`,
+        'gold',
       );
     }
     if (interactResult.collectedRelic && interactResult.relicPos) {
@@ -754,6 +865,24 @@ export class GameEngine {
     this.arena.addShake(0.4);
     if (blast.kind === 'frost') {
       this.enemies.chillEnemiesInRadius(blast.x, blast.z, blast.radius, 3.8);
+    } else if (blast.kind === 'venom') {
+      this.enemies.venomEnemiesInRadius(blast.x, blast.z, blast.radius, 3.6);
+    } else if (blast.kind === 'lightning') {
+      const arcTargets = this.enemies.findNearbyExcluding(
+        blast.x,
+        blast.z,
+        blast.radius * 1.35,
+        new Set<number>(),
+        4,
+      );
+      for (const arcTarget of arcTargets) {
+        this.projectiles.spawnLightningArc(
+          blast.x,
+          blast.z,
+          arcTarget.x,
+          arcTarget.z,
+        );
+      }
     }
     this.spawnWorldPopup(
       blast.x,
@@ -821,7 +950,7 @@ export class GameEngine {
       }
     }
 
-    // Chain-detonate nearby explosive props (Urns / Cryo Crystals / Powder Kegs)
+    // Chain-detonate nearby explosive props (Urns / Cryo Crystals / Spore Bulbs / Storm Totems / Powder Kegs)
     if (chainDepth < 2) {
       const chained = this.interactables.detonateUrnsInRadius(cx, cz, radius);
       for (const blast of chained) {
@@ -901,7 +1030,7 @@ export class GameEngine {
       const p = this.projectiles.projectiles[i];
       let removed = false;
 
-      // Check explosive props (Urns / Cryo Crystals / Powder Kegs) along projectile path
+      // Check explosive props (Urns / Cryo Crystals / Spore Bulbs / Storm Totems / Powder Kegs) along projectile path
       const urnBlast = this.interactables.checkProjectileHit(
         p.x,
         p.z,
@@ -962,6 +1091,9 @@ export class GameEngine {
               this.enemies.spawnImpactRing(enemyX, enemyZ, 0x7eeeff, 2.8);
             }
           } else {
+            if (p.appliesVenom) {
+              this.enemies.applyVenom(e, 3.2);
+            }
             this.audio.playHit();
           }
 
@@ -974,6 +1106,62 @@ export class GameEngine {
               splashDmg,
               enemyId,
             );
+          }
+
+          // Alpine Valley Storm Spears: Chain Lightning arcs across nearby unhit enemies
+          if (p.chainLightningCount > 0) {
+            const chainTargets = this.enemies.findNearbyExcluding(
+              enemyX,
+              enemyZ,
+              8.2,
+              p.hitEnemyIds,
+              p.chainLightningCount,
+            );
+            let prevX = enemyX;
+            let prevZ = enemyZ;
+            for (const chainTarget of chainTargets) {
+              if (chainTarget.hp <= 0) continue;
+              const tx = chainTarget.x;
+              const tz = chainTarget.z;
+              const tKind = chainTarget.kind;
+              const tScore = chainTarget.score;
+              const tXp = chainTarget.xp;
+              const tRealmBoss = chainTarget.isRealmBoss;
+              this.projectiles.spawnLightningArc(prevX, prevZ, tx, tz);
+              this.enemies.spawnImpactRing(tx, tz, 0x7ae2ff, 1.35);
+              p.hitEnemyIds.add(chainTarget.id);
+              const cdx = tx - prevX;
+              const cdz = tz - prevZ;
+              const cDist = Math.hypot(cdx, cdz) || 1;
+              const chainKilled = this.enemies.damageEnemy(
+                chainTarget,
+                1,
+                (cdx / cDist) * 2.4,
+                (cdz / cDist) * 2.4,
+              );
+              if (chainKilled) {
+                this.handleEnemyKilled(tx, tz, tKind, tScore, tXp, tRealmBoss);
+              }
+              prevX = tx;
+              prevZ = tz;
+            }
+          }
+
+          // Dense Rainforest Thorn Chakrams: ricochet toward nearest unhit foe
+          if (p.ricochetLeft > 0) {
+            const nextTarget = this.enemies.findNearestExcluding(
+              enemyX,
+              enemyZ,
+              11.5,
+              p.hitEnemyIds,
+            );
+            if (nextTarget) {
+              p.ricochetLeft -= 1;
+              this.projectiles.redirectProjectile(p, nextTarget.x, nextTarget.z);
+              this.enemies.spawnImpactRing(enemyX, enemyZ, 0x52f28e, 1.5);
+              break;
+            }
+            p.ricochetLeft = 0;
           }
 
           if (p.pierceLeft > 0) {
@@ -1023,6 +1211,9 @@ export class GameEngine {
           if (killed) {
             this.handleEnemyKilled(ex, ez, kind, score, xp, isRealmBoss);
           } else {
+            if (orb.appliesVenom) {
+              this.enemies.applyVenom(e, 2.8);
+            }
             this.audio.playHit();
           }
         }
