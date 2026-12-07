@@ -44,6 +44,7 @@ export class Player {
     sunstoneNova: 0,
   };
 
+  private readonly scene: THREE.Scene;
   private readonly characterPivot = new THREE.Group();
   private rig: CharacterRig;
   private readonly muzzleFlash: THREE.Mesh;
@@ -55,6 +56,14 @@ export class Player {
   private readonly shieldMat: THREE.MeshStandardMaterial;
   private readonly novaRing: THREE.Mesh;
   private readonly novaRingMat: THREE.MeshBasicMaterial;
+  private readonly dustGeo: THREE.SphereGeometry;
+  private readonly dustPuffs: Array<{
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    life: number;
+    maxLife: number;
+    vy: number;
+  }> = [];
 
   private readonly shieldOrbitRadius = 2.15;
   private readonly shieldOrbRadius = 0.38;
@@ -63,6 +72,7 @@ export class Player {
   private hitFlashTimer = 0;
   private muzzleTimer = 0;
   private attackPulse = 0;
+  private dustSpawnTimer = 0;
   private popScale = 1;
   private shieldAngle = 0;
   private facingAngle = 0;
@@ -72,6 +82,8 @@ export class Player {
   private wasFlashing = false;
 
   constructor(scene: THREE.Scene) {
+    this.scene = scene;
+    this.dustGeo = new THREE.SphereGeometry(0.18, 6, 6);
     // Procedural articulated Dune Ranger default rig
     this.rig = buildDuneRangerRig();
     this.characterPivot.add(this.rig.root);
@@ -201,6 +213,12 @@ export class Player {
     this.rig.setHitFlash(false);
     this.wasFlashing = false;
     this.characterPivot.visible = true;
+    this.dustSpawnTimer = 0;
+    for (const puff of this.dustPuffs) {
+      this.scene.remove(puff.mesh);
+      puff.mat.dispose();
+    }
+    this.dustPuffs.length = 0;
     this.syncShieldOrbs();
   }
 
@@ -396,6 +414,50 @@ export class Player {
     for (const orb of this.shieldOrbs) {
       orb.rotation.y += dt * 3.5;
       orb.rotation.x += dt * 2.1;
+    }
+
+    // Sunlit desert dust puffs at feet while running
+    if (moveMag > 0.2) {
+      this.dustSpawnTimer -= dt;
+      if (this.dustSpawnTimer <= 0) {
+        this.dustSpawnTimer = 0.14;
+        const mat = new THREE.MeshBasicMaterial({
+          color: 0xf4d2a0,
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(this.dustGeo, mat);
+        mesh.position.set(
+          this.position.x + (Math.random() - 0.5) * 0.36,
+          0.16,
+          this.position.z + (Math.random() - 0.5) * 0.36,
+        );
+        mesh.scale.setScalar(0.65);
+        this.scene.add(mesh);
+        this.dustPuffs.push({
+          mesh,
+          mat,
+          life: 0.42,
+          maxLife: 0.42,
+          vy: 0.85 + Math.random() * 0.45,
+        });
+      }
+    }
+
+    for (let i = this.dustPuffs.length - 1; i >= 0; i--) {
+      const puff = this.dustPuffs[i];
+      puff.life -= dt;
+      if (puff.life <= 0) {
+        this.scene.remove(puff.mesh);
+        puff.mat.dispose();
+        this.dustPuffs.splice(i, 1);
+        continue;
+      }
+      const progress = 1 - puff.life / puff.maxLife;
+      puff.mesh.position.y += puff.vy * dt;
+      puff.mesh.scale.setScalar(0.65 + progress * 1.45);
+      puff.mat.opacity = (1 - progress) * 0.5;
     }
   }
 

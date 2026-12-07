@@ -7,6 +7,10 @@ import {
   HERO_MODEL_URL,
   PALETTE,
 } from '../game/constants';
+import {
+  getContactShadowTexture,
+  getGlowSpriteTexture,
+} from '../game/textures';
 import type { EnemyKind } from '../game/types';
 
 export interface CharacterRig {
@@ -45,11 +49,26 @@ function makeMat(
 
 function enableShadows(obj: THREE.Object3D): void {
   obj.traverse((child) => {
-    if (child instanceof THREE.Mesh) {
+    if (child instanceof THREE.Mesh && !child.userData.noShadow) {
       child.castShadow = true;
       child.receiveShadow = true;
     }
   });
+}
+
+function addContactShadow(root: THREE.Group, radius: number): void {
+  const geo = new THREE.PlaneGeometry(radius * 2.4, radius * 2.4);
+  const mat = new THREE.MeshBasicMaterial({
+    map: getContactShadowTexture(),
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  const shadow = new THREE.Mesh(geo, mat);
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.028;
+  shadow.userData.noShadow = true;
+  root.add(shadow);
 }
 
 function collectFlashRecords(root: THREE.Object3D): FlashRecord[] {
@@ -199,7 +218,45 @@ export function buildDuneRangerRig(): CharacterRig {
   cloakMesh.position.set(0, -0.34, -0.04);
   cloakMesh.rotation.x = 0.24;
   cloakPivot.add(cloakMesh);
+
+  // Glowing golden rune embroidery strip along the cloak hem
+  const goldRuneTrimMat = makeMat(PALETTE.goldPickup, {
+    emissive: 0xd99b26,
+    emissiveIntensity: 0.65,
+    roughness: 0.3,
+    metalness: 0.35,
+  });
+  const cloakHem = new THREE.Mesh(
+    new THREE.BoxGeometry(0.48, 0.08, 0.085),
+    goldRuneTrimMat,
+  );
+  cloakHem.position.set(0, -0.66, -0.12);
+  cloakHem.rotation.x = 0.24;
+  cloakPivot.add(cloakHem);
   bodyPivot.add(cloakPivot);
+
+  // Journey-style 6-segment flowing crimson & gold desert scarf streaming behind hero
+  const scarfSegments: THREE.Group[] = [];
+  let scarfParent: THREE.Object3D = bodyPivot;
+  for (let i = 0; i < 6; i++) {
+    const segPivot = new THREE.Group();
+    if (i === 0) {
+      segPivot.position.set(0.08, 1.24, -0.24);
+    } else {
+      segPivot.position.set(0, -0.02, -0.26);
+    }
+    const width = 0.2 - i * 0.014;
+    const isGoldEnd = i === 5 || i === 2;
+    const segMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(width, 0.04, 0.28),
+      isGoldEnd ? goldRuneTrimMat : coralMat,
+    );
+    segMesh.position.z = -0.13;
+    segPivot.add(segMesh);
+    scarfParent.add(segPivot);
+    scarfSegments.push(segPivot);
+    scarfParent = segPivot;
+  }
 
   // Head + desert hood + face scarf
   const headGroup = new THREE.Group();
@@ -284,6 +341,20 @@ export function buildDuneRangerRig(): CharacterRig {
   nockedArrow.position.z = 0.24;
   bowGroup.add(nockedArrow);
 
+  // Luminous additive glow aura on the Sun-Bow
+  const bowGlowMat = new THREE.SpriteMaterial({
+    map: getGlowSpriteTexture(),
+    color: 0xffd27a,
+    transparent: true,
+    opacity: 0.45,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const bowGlow = new THREE.Sprite(bowGlowMat);
+  bowGlow.position.set(0, 0, 0.22);
+  bowGlow.scale.set(0.95, 0.95, 1);
+  bowGroup.add(bowGlow);
+
   leftArmPivot.add(bowGroup);
   bodyPivot.add(leftArmPivot);
 
@@ -296,6 +367,7 @@ export function buildDuneRangerRig(): CharacterRig {
   rightArmPivot.add(rightArmMesh);
   bodyPivot.add(rightArmPivot);
 
+  addContactShadow(root, 0.78);
   enableShadows(root);
   const flashRecords = collectFlashRecords(root);
 
@@ -305,7 +377,7 @@ export function buildDuneRangerRig(): CharacterRig {
     root,
     updateAnim(moveSpeed: number, dt: number, attackPulse = 0): void {
       const moving = moveSpeed > 0.2;
-      phase += dt * (moving ? 11.5 : 3.0);
+      phase += dt * (moving ? 11.5 : 3.2);
 
       if (moving) {
         const stride = Math.sin(phase) * 0.65;
@@ -322,16 +394,29 @@ export function buildDuneRangerRig(): CharacterRig {
         cloakPivot.rotation.x = 0.1 + Math.sin(phase) * 0.06;
       }
 
+      // Dynamic multi-segment scarf stream & sunset breeze flutter
+      const flowFactor = moving ? 1.0 : 0.35;
+      scarfSegments.forEach((seg, idx) => {
+        const waveY = Math.sin(phase * 0.85 - idx * 0.75) * (0.14 + idx * 0.035) * flowFactor;
+        const waveX = Math.cos(phase * 0.7 - idx * 0.65) * 0.12 * flowFactor;
+        // Droop gently when idle, stream horizontally back when running
+        const basePitch = idx === 0 ? (moving ? -0.15 : -0.68) : (moving ? 0.02 : -0.12);
+        seg.rotation.x = basePitch + waveX;
+        seg.rotation.y = waveY;
+      });
+
       // Bow draw / recoil animation on shot
       const recoil = Math.min(1, Math.max(0, attackPulse));
       leftArmPivot.rotation.x = -recoil * 0.22;
       rightArmPivot.position.z = 0.04 - recoil * 0.18;
       nockedArrow.visible = recoil < 0.45;
+      bowGlow.scale.setScalar(0.85 + recoil * 0.65);
     },
     setHitFlash(active: boolean): void {
       applyFlash(flashRecords, active, PALETTE.player);
     },
     dispose(): void {
+      bowGlowMat.dispose();
       disposeObjectTree(root);
     },
   };
@@ -455,23 +540,34 @@ export async function loadHeroGlbModel(
  * Fantasy/Medieval/Desert enemy archetypes.
  */
 export function buildEnemyRig(kind: EnemyKind): CharacterRig {
-  const baseColor = ENEMY_CONFIGS[kind].color;
+  const cfg = ENEMY_CONFIGS[kind];
+  const baseColor = cfg.color;
+  let rig: CharacterRig;
   switch (kind) {
     case 'raider':
-      return buildRaiderRig(baseColor);
+      rig = buildRaiderRig(baseColor);
+      break;
     case 'jackal':
-      return buildJackalRig(baseColor);
+      rig = buildJackalRig(baseColor);
+      break;
     case 'viper':
-      return buildViperRig(baseColor);
+      rig = buildViperRig(baseColor);
+      break;
     case 'scorpion':
-      return buildScorpionRig(baseColor);
+      rig = buildScorpionRig(baseColor);
+      break;
     case 'juggernaut':
-      return buildJuggernautRig(baseColor);
+      rig = buildJuggernautRig(baseColor);
+      break;
     case 'acolyte':
-      return buildAcolyteRig(baseColor);
+      rig = buildAcolyteRig(baseColor);
+      break;
     case 'warlord':
-      return buildWarlordRig(baseColor);
+      rig = buildWarlordRig(baseColor);
+      break;
   }
+  addContactShadow(rig.root, cfg.radius * 1.15);
+  return rig;
 }
 
 function buildRaiderRig(color: number): CharacterRig {
@@ -993,7 +1089,7 @@ function buildAcolyteRig(color: number): CharacterRig {
   sunDisc.position.set(0, 1.84, 0);
   hoverGroup.add(lHorn, rHorn, sunDisc);
 
-  // Glowing solar staff
+  // Glowing solar staff + arcane wisp aura
   const staffGroup = new THREE.Group();
   staffGroup.position.set(0.46, 0.96, 0.24);
   const shaft = new THREE.Mesh(
@@ -1002,7 +1098,18 @@ function buildAcolyteRig(color: number): CharacterRig {
   );
   const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), orbMat);
   crystal.position.y = 0.96;
-  staffGroup.add(shaft, crystal);
+  const wispMat = new THREE.SpriteMaterial({
+    map: getGlowSpriteTexture(),
+    color: 0x72d1ff,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const staffWisp = new THREE.Sprite(wispMat);
+  staffWisp.position.y = 0.96;
+  staffWisp.scale.set(1.25, 1.25, 1);
+  staffGroup.add(shaft, crystal, staffWisp);
   hoverGroup.add(staffGroup);
 
   enableShadows(root);
@@ -1016,9 +1123,13 @@ function buildAcolyteRig(color: number): CharacterRig {
       hoverGroup.position.y = 0.14 + Math.sin(t) * 0.11;
       crystal.rotation.y += dt * 3.2;
       sunDisc.rotation.y -= dt * 2.5;
+      staffWisp.scale.setScalar(1.15 + Math.sin(t * 2.2) * 0.22);
     },
     setHitFlash: (active) => applyFlash(flash, active, color),
-    dispose: () => disposeObjectTree(root),
+    dispose: () => {
+      wispMat.dispose();
+      disposeObjectTree(root);
+    },
   };
 }
 
@@ -1097,7 +1208,7 @@ function buildWarlordRig(color: number): CharacterRig {
   const rightAxe = makeAxe(1);
   body.add(leftAxe, rightAxe);
 
-  // Twin counter-rotating floating golden runic rings
+  // Twin counter-rotating floating golden runic rings + orbiting sun-wisps
   const ringMat = makeMat(PALETTE.goldPickup, {
     emissive: 0xe6a83a,
     emissiveIntensity: 0.7,
@@ -1109,6 +1220,25 @@ function buildWarlordRig(color: number): CharacterRig {
   const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.07, 8, 24), ringMat);
   ring2.rotation.x = Math.PI / 2.6;
   ring2.position.y = 2.15;
+
+  const bossWispMat = new THREE.SpriteMaterial({
+    map: getGlowSpriteTexture(),
+    color: 0xffce6b,
+    transparent: true,
+    opacity: 0.75,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const wisp1 = new THREE.Sprite(bossWispMat);
+  wisp1.position.set(1.48, 0, 0);
+  wisp1.scale.set(1.3, 1.3, 1);
+  ring1.add(wisp1);
+
+  const wisp2 = new THREE.Sprite(bossWispMat);
+  wisp2.position.set(-1.48, 0, 0);
+  wisp2.scale.set(1.3, 1.3, 1);
+  ring1.add(wisp2);
+
   root.add(ring1, ring2);
 
   enableShadows(root);
@@ -1129,6 +1259,9 @@ function buildWarlordRig(color: number): CharacterRig {
       ring2.rotation.y += dt * 1.2;
     },
     setHitFlash: (active) => applyFlash(flash, active, color),
-    dispose: () => disposeObjectTree(root),
+    dispose: () => {
+      bossWispMat.dispose();
+      disposeObjectTree(root);
+    },
   };
 }
