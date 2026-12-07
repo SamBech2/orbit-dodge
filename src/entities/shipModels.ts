@@ -9,7 +9,7 @@ import {
   enableCelShadows,
   makeCelMat,
 } from './celMaterial';
-import { buildConcept2BHeroHead } from './heroModels';
+import { buildIllustratedPirateCaptainMesh } from './heroModels';
 import type { CharacterRig } from './models';
 
 function addWaterWake(root: THREE.Group, radius: number, opacity = 0.52): void {
@@ -77,7 +77,6 @@ export function buildPirateShipRig(): CharacterRig {
   const sailCrimson = makeCelMat(0xc92d34, { side: THREE.DoubleSide });
   const sailCream = makeCelMat(0xf7ead2, { side: THREE.DoubleSide });
   const cannonBronze = makeCelMat(0x3a3238);
-  const captainCoat = makeCelMat(0xb8242e);
   const foamMat = makeCelMat(0xdff8ff, {
     emissive: 0x8be4ff,
     emissiveIntensity: 0.35,
@@ -196,26 +195,11 @@ export function buildPirateShipRig(): CharacterRig {
   helmWheel.position.set(0, 1.06, -0.44);
   hullGroup.add(helmWheel);
 
+  // 2.5D Illustrated Concept 2B Corsair Pirate Captain standing proudly at the helm!
   const captain = new THREE.Group();
-  captain.position.set(0, 0.76, -0.74);
-  const capTorso = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.16, 0.22, 0.48, 8),
-    captainCoat,
-  );
-  capTorso.position.y = 0.28;
-  const capSash = new THREE.Mesh(
-    new THREE.TorusGeometry(0.19, 0.04, 6, 12),
-    trimGold,
-  );
-  capSash.rotation.x = Math.PI / 2;
-  capSash.position.y = 0.18;
-  const capHead = buildConcept2BHeroHead({
-    metalColor: 0xf2c15a,
-    tricornHat: true,
-  });
-  capHead.scale.setScalar(0.9);
-  capHead.position.set(0, 0.68, 0.02);
-  captain.add(capTorso, capSash, capHead);
+  captain.position.set(0, 0.72, -0.74);
+  const illustratedCaptain = buildIllustratedPirateCaptainMesh(1.48);
+  captain.add(illustratedCaptain.group);
   hullGroup.add(captain);
 
   // Bow foam spray crests
