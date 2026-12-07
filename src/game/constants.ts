@@ -73,12 +73,12 @@ export const BEACON_INTERVAL = 15;
 export const BEACON_DURATION = 9.5;
 export const BEACON_RADIUS = 4.4;
 export const BEACON_CHARGE_TIME = 4.2;
-export const BEACON_FIRE_MULTIPLIER = 2;
+export const BEACON_FIRE_MULTIPLIER = 1.65;
 export const BEACON_SCORE_MULTIPLIER = 2;
 
 export const COMBO_DECAY_SECONDS = 4.2;
 export const FEVER_COMBO_THRESHOLD = 12;
-export const FEVER_FIRE_MULTIPLIER = 1.3;
+export const FEVER_FIRE_MULTIPLIER = 1.22;
 export const URN_BLAST_RADIUS = 6.2;
 export const URN_BLAST_DAMAGE = 5;
 export const LOTUS_SPEED_SURGE_DURATION = 3.6;
@@ -312,11 +312,11 @@ export const SHOWCASE_ROSTER: CharacterShowcaseEntry[] = [
   {
     id: 'hero',
     name: 'Dune Ranger',
-    role: 'Sun-Cloak Nomad • Ethereal Sun-Bow',
+    role: 'Nomadic Warrior-Archer • Ethereal Sun-Bow',
     faction: 'Hero',
     accent: '#E84A43',
     description:
-      'Crimson-and-gold robed desert wanderer wearing an ivory symbolic mask and a billowing rune-embroidered scarf. Twists smoothly to loose luminous golden arrows while striding.',
+      'Cel-shaded nomadic warrior-archer with windswept dark hair, golden brow band, crimson shoulder shawl, turquoise-gold sash, and glowing Sun-Bow. Twists smoothly to loose luminous golden arrows while striding.',
     stats: 'HP 5  •  Speed 8.6  •  Aim-While-Running Sun-Bow',
   },
   {

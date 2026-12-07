@@ -10,123 +10,52 @@ import type { BiomeConfig } from './types';
 
 // Bubbling SW Magma Forge Vent tucked inside the obsidian caldera basin
 const VOLCANIC_VENT: OasisPool = {
-  x: -17,
-  z: 16,
-  radius: 5.4,
+  x: -18.0,
+  z: 16.5,
+  radius: 5.5,
   slowMultiplier: 0.88,
 };
 
-// 4 towering obsidian caldera archways framing wide glowing ember lanes
-const VOLCANIC_ARCH_DIST = 19.2;
-const VOLCANIC_ARCH_SPAN = 7.0;
+// ONLY 2 towering obsidian forge archways framing the East & North caldera ridges
 const VOLCANIC_ARCHWAYS: ArenaArchway[] = [
-  Math.PI * 0.04,
-  Math.PI * 0.54,
-  Math.PI * 1.04,
-  Math.PI * 1.54,
-].map((angle) => ({
-  x: Math.cos(angle) * VOLCANIC_ARCH_DIST,
-  z: Math.sin(angle) * VOLCANIC_ARCH_DIST,
-  rotationY: -angle + Math.PI * 0.5,
-  span: VOLCANIC_ARCH_SPAN,
-}));
-
-// 6 fractured basalt caldera walls keeping wide (>= 2.8u) kiting passages
-const VOLCANIC_WALLS: ArenaWall[] = [
-  // Mid-ring NE fractured basalt wall
-  {
-    x: Math.cos(-Math.PI * 0.24) * 28.4,
-    z: Math.sin(-Math.PI * 0.24) * 28.4,
-    halfWidth: 4.5,
-    halfDepth: 1.15,
-    rotationY: Math.PI * 0.24 + Math.PI * 0.5,
-  },
-  // Mid-ring NW fractured basalt wall
-  {
-    x: Math.cos(-Math.PI * 0.74) * 28.4,
-    z: Math.sin(-Math.PI * 0.74) * 28.4,
-    halfWidth: 4.5,
-    halfDepth: 1.15,
-    rotationY: Math.PI * 0.74 + Math.PI * 0.5,
-  },
-  // Mid-ring SE fractured basalt wall
-  {
-    x: Math.cos(Math.PI * 0.26) * 28.4,
-    z: Math.sin(Math.PI * 0.26) * 28.4,
-    halfWidth: 4.5,
-    halfDepth: 1.15,
-    rotationY: -Math.PI * 0.26 + Math.PI * 0.5,
-  },
-  // Framing caldera wall behind the SW Magma Forge Vent
-  {
-    x: Math.cos(Math.PI * 0.76) * 37.5,
-    z: Math.sin(Math.PI * 0.76) * 37.5,
-    halfWidth: 4.4,
-    halfDepth: 1.15,
-    rotationY: -Math.PI * 0.76 + Math.PI * 0.5,
-  },
-  // Outer East basalt rampart
-  {
-    x: Math.cos(-Math.PI * 0.02) * 37.0,
-    z: Math.sin(-Math.PI * 0.02) * 37.0,
-    halfWidth: 4.0,
-    halfDepth: 1.1,
-    rotationY: Math.PI * 0.02 + Math.PI * 0.5,
-  },
-  // Outer North basalt rampart
-  {
-    x: Math.cos(-Math.PI * 0.52) * 37.0,
-    z: Math.sin(-Math.PI * 0.52) * 37.0,
-    halfWidth: 4.0,
-    halfDepth: 1.1,
-    rotationY: Math.PI * 0.52 + Math.PI * 0.5,
-  },
+  { x: 20.5, z: 3.5, rotationY: Math.PI * 0.46, span: 7.2 },
+  { x: -6.5, z: -21.0, rotationY: -0.22, span: 7.2 },
 ];
 
-// 6 jagged obsidian spire props (3 framing the SW Magma Forge Vent + 3 caldera monoliths)
+// 4 jagged asymmetric cooled-lava ridge walls forming volcanic choke-points
+const VOLCANIC_WALLS: ArenaWall[] = [
+  { x: 16.5, z: -22.5, halfWidth: 4.8, halfDepth: 1.25, rotationY: -0.78 },
+  { x: -27.5, z: -8.5, halfWidth: 5.0, halfDepth: 1.25, rotationY: 1.24 },
+  { x: 8.5, z: 27.5, halfWidth: 5.2, halfDepth: 1.25, rotationY: -0.28 },
+  { x: -31.0, z: 24.0, halfWidth: 4.2, halfDepth: 1.2, rotationY: 0.85 },
+];
+
+// 9 jagged obsidian basalt spire clusters scattered asymmetrically across the crater
 const VOLCANIC_PROPS: Array<{
   x: number;
   z: number;
   height: number;
   lean: number;
 }> = [
-  {
-    x: VOLCANIC_VENT.x - 6.1,
-    z: VOLCANIC_VENT.z - 1.8,
-    height: 6.0,
-    lean: -0.14,
-  },
-  {
-    x: VOLCANIC_VENT.x - 4.7,
-    z: VOLCANIC_VENT.z + 4.4,
-    height: 5.5,
-    lean: 0.12,
-  },
-  {
-    x: VOLCANIC_VENT.x + 1.6,
-    z: VOLCANIC_VENT.z + 6.2,
-    height: 5.8,
-    lean: -0.11,
-  },
-  { x: 25.0, z: -9.5, height: 6.2, lean: 0.13 },
-  { x: -24.5, z: -12.0, height: 5.7, lean: -0.13 },
-  { x: 11.5, z: 27.5, height: 6.1, lean: 0.12 },
+  { x: VOLCANIC_VENT.x - 6.0, z: VOLCANIC_VENT.z - 2.0, height: 6.2, lean: -0.14 },
+  { x: VOLCANIC_VENT.x - 4.4, z: VOLCANIC_VENT.z + 4.8, height: 5.6, lean: 0.12 },
+  { x: VOLCANIC_VENT.x + 2.2, z: VOLCANIC_VENT.z + 6.0, height: 5.9, lean: -0.11 },
+  { x: 14.5, z: -8.5, height: 6.4, lean: 0.14 },
+  { x: -16.5, z: -15.5, height: 5.8, lean: -0.13 },
+  { x: 28.0, z: 18.5, height: 6.5, lean: 0.12 },
+  { x: -1.5, z: 18.5, height: 5.4, lean: -0.1 },
+  { x: 29.5, z: -15.5, height: 6.2, lean: 0.15 },
+  { x: -24.5, z: 5.0, height: 5.7, lean: -0.12 },
 ];
 
-// 8 molten crucible braziers lining the inner forge plaza & outer caldera passes
+// 6 blazing molten forge crucibles
 const VOLCANIC_TORCHES: Array<{ x: number; z: number }> = [
-  ...[Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75].map(
-    (a) => ({
-      x: Math.cos(a) * 9.8,
-      z: Math.sin(a) * 9.8,
-    }),
-  ),
-  ...[Math.PI * 0.12, Math.PI * 0.44, Math.PI * 1.12, Math.PI * 1.66].map(
-    (a) => ({
-      x: Math.cos(a) * 32.8,
-      z: Math.sin(a) * 32.8,
-    }),
-  ),
+  { x: -11.0, z: -4.0 },
+  { x: 10.5, z: 9.5 },
+  { x: 5.0, z: -13.0 },
+  { x: -7.5, z: 28.0 },
+  { x: 32.5, z: -4.0 },
+  { x: -21.0, z: -28.0 },
 ];
 
 // 8 carved obsidian rim portals rotated 22.5° off cardinal axes
@@ -151,7 +80,7 @@ const VOLCANIC_OBSTACLES: ArenaObstacle[] = [
     ];
   }),
   ...VOLCANIC_TORCHES.map((t) => ({ x: t.x, z: t.z, radius: 0.72 })),
-  ...VOLCANIC_PROPS.map((p) => ({ x: p.x, z: p.z, radius: 0.85 })),
+  ...VOLCANIC_PROPS.map((p) => ({ x: p.x, z: p.z, radius: 0.92 })),
   ...VOLCANIC_SPAWN_GATES.flatMap((gate) => {
     const rimX = Math.cos(gate.angle) * (ARENA_RADIUS + 0.05);
     const rimZ = Math.sin(gate.angle) * (ARENA_RADIUS + 0.05);
@@ -168,10 +97,10 @@ export const VOLCANIC_BIOME: BiomeConfig = {
   id: 'volcanic',
   order: 5,
   name: 'Volcanic Eruption',
-  subtitle: 'Obsidian Magma Caldera',
+  subtitle: 'Cracked Basalt Caldera & Molten Veins',
   heroName: 'Ashen Forgemaster',
-  heroRole: 'Ember-Mask Nomad • Magma Orbs',
-  bossName: 'Obsidian Colossus',
+  heroRole: 'Obsidian Warrior • Magma Orbs',
+  bossName: 'Inferno Magma Dragon',
   accentHex: '#FF6B3D',
   playerRadius: PLAYER_RADIUS,
   locomotion: 'biped',

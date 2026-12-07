@@ -10,123 +10,52 @@ import type { BiomeConfig } from './types';
 
 // Glowing emerald jungle pool tucked into the southeast canopy quadrant
 const RAINFOREST_POOL: OasisPool = {
-  x: 16.5,
+  x: 17.5,
   z: 16.5,
-  radius: 5.4,
+  radius: 5.5,
   slowMultiplier: 0.87,
 };
 
-// 4 mossy temple archways encircling the central emerald sanctuary
-const RAINFOREST_ARCH_DIST = 19.0;
-const RAINFOREST_ARCH_SPAN = 6.8;
+// ONLY 2 overgrown Mayan temple archways on the North & West edges of the clearing
 const RAINFOREST_ARCHWAYS: ArenaArchway[] = [
-  -Math.PI * 0.02,
-  Math.PI * 0.48,
-  Math.PI * 0.98,
-  Math.PI * 1.48,
-].map((angle) => ({
-  x: Math.cos(angle) * RAINFOREST_ARCH_DIST,
-  z: Math.sin(angle) * RAINFOREST_ARCH_DIST,
-  rotationY: -angle + Math.PI * 0.5,
-  span: RAINFOREST_ARCH_SPAN,
-}));
-
-// 6 overgrown stepped ruin walls with wide (>= 2.8u) kiting passages
-const RAINFOREST_WALLS: ArenaWall[] = [
-  // Mid-ring NE overgrown temple terrace
-  {
-    x: Math.cos(-Math.PI * 0.26) * 28.2,
-    z: Math.sin(-Math.PI * 0.26) * 28.2,
-    halfWidth: 4.5,
-    halfDepth: 1.15,
-    rotationY: Math.PI * 0.26 + Math.PI * 0.5,
-  },
-  // Mid-ring NW overgrown temple terrace
-  {
-    x: Math.cos(-Math.PI * 0.74) * 28.2,
-    z: Math.sin(-Math.PI * 0.74) * 28.2,
-    halfWidth: 4.5,
-    halfDepth: 1.15,
-    rotationY: Math.PI * 0.74 + Math.PI * 0.5,
-  },
-  // Mid-ring SW overgrown temple terrace
-  {
-    x: Math.cos(Math.PI * 0.76) * 28.2,
-    z: Math.sin(Math.PI * 0.76) * 28.2,
-    halfWidth: 4.5,
-    halfDepth: 1.15,
-    rotationY: -Math.PI * 0.76 + Math.PI * 0.5,
-  },
-  // Framing stepped ruin wall behind the SE jungle pool
-  {
-    x: Math.cos(Math.PI * 0.25) * 37.4,
-    z: Math.sin(Math.PI * 0.25) * 37.4,
-    halfWidth: 4.3,
-    halfDepth: 1.15,
-    rotationY: -Math.PI * 0.25 + Math.PI * 0.5,
-  },
-  // Outer W mossy monolith wall
-  {
-    x: Math.cos(Math.PI * 1.06) * 36.8,
-    z: Math.sin(Math.PI * 1.06) * 36.8,
-    halfWidth: 3.9,
-    halfDepth: 1.1,
-    rotationY: -Math.PI * 1.06 + Math.PI * 0.5,
-  },
-  // Outer N mossy monolith wall
-  {
-    x: Math.cos(-Math.PI * 0.52) * 36.8,
-    z: Math.sin(-Math.PI * 0.52) * 36.8,
-    halfWidth: 3.9,
-    halfDepth: 1.1,
-    rotationY: Math.PI * 0.52 + Math.PI * 0.5,
-  },
+  { x: -3.5, z: -21.5, rotationY: 0.16, span: 7.0 },
+  { x: -21.5, z: 5.5, rotationY: Math.PI * 0.44, span: 7.0 },
 ];
 
-// 6 giant banyan tree props (3 framing the SE jungle pool + 3 canopy guardians)
+// 4 organic fallen giant jungle logs & mossy stone terraces angled asymmetrically
+const RAINFOREST_WALLS: ArenaWall[] = [
+  { x: 20.0, z: -13.5, halfWidth: 5.2, halfDepth: 1.15, rotationY: -0.58 },
+  { x: -13.0, z: 24.5, halfWidth: 4.8, halfDepth: 1.15, rotationY: 0.42 },
+  { x: 29.0, z: 2.5, halfWidth: 4.4, halfDepth: 1.15, rotationY: 1.38 },
+  { x: -28.0, z: -15.0, halfWidth: 4.6, halfDepth: 1.15, rotationY: 0.72 },
+];
+
+// 9 massive buttress-rooted giant banyans forming organic jungle clearings & sightlines
 const RAINFOREST_PROPS: Array<{
   x: number;
   z: number;
   height: number;
   lean: number;
 }> = [
-  {
-    x: RAINFOREST_POOL.x + 5.4,
-    z: RAINFOREST_POOL.z + 1.6,
-    height: 6.2,
-    lean: 0.14,
-  },
-  {
-    x: RAINFOREST_POOL.x + 2.1,
-    z: RAINFOREST_POOL.z + 5.3,
-    height: 5.6,
-    lean: -0.13,
-  },
-  {
-    x: RAINFOREST_POOL.x - 2.6,
-    z: RAINFOREST_POOL.z + 5.1,
-    height: 5.9,
-    lean: 0.15,
-  },
-  { x: -24.5, z: -9.0, height: 6.4, lean: -0.14 },
-  { x: -9.5, z: 26.5, height: 5.8, lean: 0.12 },
-  { x: 25.5, z: -8.5, height: 6.0, lean: -0.13 },
+  { x: RAINFOREST_POOL.x + 5.6, z: RAINFOREST_POOL.z + 1.5, height: 6.6, lean: 0.14 },
+  { x: RAINFOREST_POOL.x + 1.8, z: RAINFOREST_POOL.z + 5.5, height: 6.0, lean: -0.13 },
+  { x: RAINFOREST_POOL.x - 3.2, z: RAINFOREST_POOL.z + 5.0, height: 6.2, lean: 0.15 },
+  { x: -15.0, z: -10.5, height: 6.8, lean: -0.14 },
+  { x: 11.5, z: -25.0, height: 6.4, lean: 0.12 },
+  { x: 2.5, z: 26.5, height: 6.2, lean: -0.12 },
+  { x: -29.0, z: 18.0, height: 6.5, lean: 0.15 },
+  { x: 30.5, z: -20.0, height: 6.0, lean: -0.11 },
+  { x: 13.0, z: 2.0, height: 5.8, lean: 0.1 },
 ];
 
-// 8 glowing jade spirit braziers flanking the inner temple ring & outer canopy avenues
+// 6 jade spirit fireflies/braziers scattered organically near trail bends
 const RAINFOREST_TORCHES: Array<{ x: number; z: number }> = [
-  ...[Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75].map(
-    (a) => ({
-      x: Math.cos(a) * 9.4,
-      z: Math.sin(a) * 9.4,
-    }),
-  ),
-  ...[Math.PI * 0.05, Math.PI * 0.48, Math.PI * 0.92, Math.PI * 1.62].map(
-    (a) => ({
-      x: Math.cos(a) * 32.5,
-      z: Math.sin(a) * 32.5,
-    }),
-  ),
+  { x: 9.5, z: -7.5 },
+  { x: -9.5, z: 8.5 },
+  { x: 1.5, z: 13.5 },
+  { x: -13.5, z: -25.0 },
+  { x: 27.5, z: 24.0 },
+  { x: -32.0, z: -2.0 },
 ];
 
 // 8 vine-draped rim temple portals encircling the rainforest arena
@@ -154,7 +83,7 @@ const RAINFOREST_OBSTACLES: ArenaObstacle[] = [
     ];
   }),
   ...RAINFOREST_TORCHES.map((t) => ({ x: t.x, z: t.z, radius: 0.72 })),
-  ...RAINFOREST_PROPS.map((p) => ({ x: p.x, z: p.z, radius: 0.85 })),
+  ...RAINFOREST_PROPS.map((p) => ({ x: p.x, z: p.z, radius: 0.95 })),
   ...RAINFOREST_SPAWN_GATES.flatMap((gate) => {
     const rimX = Math.cos(gate.angle) * (ARENA_RADIUS + 0.05);
     const rimZ = Math.sin(gate.angle) * (ARENA_RADIUS + 0.05);
@@ -171,10 +100,10 @@ export const RAINFOREST_BIOME: BiomeConfig = {
   id: 'rainforest',
   order: 3,
   name: 'Dense Rainforest',
-  subtitle: 'Emerald Canopy Ruins',
+  subtitle: 'Mossy Canopy Clearings & Mayan Ruins',
   heroName: 'Canopy Stalker',
-  heroRole: 'Jade Mask Nomad • Ricochet Chakrams',
-  bossName: 'Overgrowth Titan',
+  heroRole: 'Jungle Archer • Ricochet Chakrams',
+  bossName: 'Quetzal Canopy Dragon',
   accentHex: '#46C992',
   playerRadius: PLAYER_RADIUS,
   locomotion: 'biped',

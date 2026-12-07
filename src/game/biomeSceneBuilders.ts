@@ -5,6 +5,7 @@ import {
   getRuneCircleTexture,
 } from './charTextures';
 import { ARENA_RADIUS, PALETTE } from './constants';
+import { buildNearRimScenery } from './nearRimScenery';
 import {
   createAlpineTerrainMaterial,
   createDesertTerrainMaterial,
@@ -109,6 +110,9 @@ export function buildBiomeWorld(
       buildDesertBiome(config, ctx);
       break;
   }
+
+  // Layer organic GLSL biome floor + dense characteristic near-perimeter landmarks (r = 50–76)
+  buildNearRimScenery(config, ctx);
 }
 
 // ============================================================================

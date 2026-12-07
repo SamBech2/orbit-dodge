@@ -133,6 +133,7 @@ export class EnemyManager {
 
   private biomeId: BiomeId = 'desert';
   private biomeDifficultyScale = 1;
+  private biomeSpeedScale = 1;
 
   private readonly scene: THREE.Scene;
   private readonly particleGeo: THREE.BoxGeometry;
@@ -144,7 +145,7 @@ export class EnemyManager {
   private readonly chillRingMat: THREE.MeshBasicMaterial;
   private readonly venomRingMat: THREE.MeshBasicMaterial;
   private readonly statusBaseEmissive = new WeakMap<
-    THREE.MeshStandardMaterial,
+    THREE.MeshStandardMaterial | THREE.MeshToonMaterial,
     { emissive: number; intensity: number }
   >();
   private readonly acolyteShotGeo: THREE.OctahedronGeometry;
@@ -208,7 +209,8 @@ export class EnemyManager {
 
   public setBiome(biomeId: BiomeId, stageIndex = 0): void {
     this.biomeId = biomeId;
-    this.biomeDifficultyScale = 1 + Math.max(0, stageIndex) * 0.25;
+    this.biomeDifficultyScale = 1 + Math.max(0, stageIndex) * 0.45;
+    this.biomeSpeedScale = 1 + Math.max(0, stageIndex) * 0.08;
 
     if (biomeId === 'tundra') {
       this.acolyteShotMat.color.setHex(0x9effed);
@@ -1328,8 +1330,9 @@ export class EnemyManager {
     const hpScale =
       (1 + Math.floor((wave - 1) / 3) * 0.36) *
       this.biomeDifficultyScale *
-      (isRealmBoss ? 1.35 : 1);
-    const speedScale = 1 + Math.min(wave - 1, 12) * 0.038;
+      (isRealmBoss ? 1.65 : 1);
+    const speedScale =
+      (1 + Math.min(wave - 1, 12) * 0.038) * this.biomeSpeedScale;
     const maxHp = Math.max(1, Math.round(cfg.hp * hpScale));
 
     this.enemies.push({
@@ -1404,12 +1407,19 @@ export class EnemyManager {
     enemy.isVenomTinted = desired === 'venom' || desired === 'both';
 
     enemy.rig.root.traverse((child) => {
-      if (!(child instanceof THREE.Mesh)) return;
+      if (!(child instanceof THREE.Mesh) || child.userData.isOutline) return;
       const mats = Array.isArray(child.material)
         ? child.material
         : [child.material];
       for (const m of mats) {
-        if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+        if (
+          !(
+            m instanceof THREE.MeshStandardMaterial ||
+            m instanceof THREE.MeshToonMaterial
+          )
+        ) {
+          continue;
+        }
         if (desired !== 'none') {
           let orig = this.statusBaseEmissive.get(m);
           if (!orig) {

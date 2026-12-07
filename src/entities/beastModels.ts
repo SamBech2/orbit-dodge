@@ -2,14 +2,17 @@ import * as THREE from 'three';
 import { getChitinTexture, getViperScaleTexture } from '../game/charTextures';
 import { PALETTE } from '../game/constants';
 import { getContactShadowTexture, getGlowSpriteTexture } from '../game/textures';
+import {
+  applyCelFlash,
+  type CelFlashRecord,
+  collectCelFlashRecords,
+  disposeCelObjectTree,
+  enableCelShadows,
+  makeCelMat,
+} from './celMaterial';
 import type { CharacterRig } from './models';
 
-interface FlashRecord {
-  material: THREE.MeshStandardMaterial;
-  baseColor: number;
-  baseEmissive: number;
-  baseEmissiveIntensity: number;
-}
+type FlashRecord = CelFlashRecord;
 
 function makeMat(
   color: number,
@@ -21,15 +24,12 @@ function makeMat(
     emissiveIntensity?: number;
     side?: THREE.Side;
   },
-): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
-    color,
-    map: opts?.map ?? null,
-    roughness: opts?.roughness ?? 0.65,
-    metalness: opts?.metalness ?? 0.12,
-    emissive: opts?.emissive ?? 0x000000,
-    emissiveIntensity: opts?.emissiveIntensity ?? 0,
-    side: opts?.side ?? THREE.FrontSide,
+): THREE.MeshToonMaterial {
+  return makeCelMat(color, {
+    map: opts?.map,
+    emissive: opts?.emissive,
+    emissiveIntensity: opts?.emissiveIntensity,
+    side: opts?.side,
   });
 }
 
@@ -49,36 +49,11 @@ function addContactShadow(root: THREE.Group, radius: number): void {
 }
 
 function enableShadows(obj: THREE.Object3D): void {
-  obj.traverse((child) => {
-    if (child instanceof THREE.Mesh && !child.userData.noShadow) {
-      child.castShadow = true;
-      child.receiveShadow = true;
-    }
-  });
+  enableCelShadows(obj);
 }
 
 function collectFlashRecords(root: THREE.Object3D): FlashRecord[] {
-  const seen = new Set<THREE.MeshStandardMaterial>();
-  const records: FlashRecord[] = [];
-  root.traverse((child) => {
-    if (child instanceof THREE.Mesh) {
-      const mats = Array.isArray(child.material)
-        ? child.material
-        : [child.material];
-      for (const m of mats) {
-        if (m instanceof THREE.MeshStandardMaterial && !seen.has(m)) {
-          seen.add(m);
-          records.push({
-            material: m,
-            baseColor: m.color.getHex(),
-            baseEmissive: m.emissive.getHex(),
-            baseEmissiveIntensity: m.emissiveIntensity,
-          });
-        }
-      }
-    }
-  });
-  return records;
+  return collectCelFlashRecords(root);
 }
 
 function applyFlash(
@@ -86,33 +61,11 @@ function applyFlash(
   active: boolean,
   tintColor: number,
 ): void {
-  for (const r of records) {
-    if (active) {
-      r.material.color.setHex(PALETTE.hitFlash);
-      r.material.emissive.setHex(tintColor);
-      r.material.emissiveIntensity = 0.58;
-    } else {
-      r.material.color.setHex(r.baseColor);
-      r.material.emissive.setHex(r.baseEmissive);
-      r.material.emissiveIntensity = r.baseEmissiveIntensity;
-    }
-  }
+  applyCelFlash(records, active, tintColor);
 }
 
 function disposeObjectTree(root: THREE.Object3D): void {
-  const geos = new Set<THREE.BufferGeometry>();
-  const mats = new Set<THREE.Material>();
-  root.traverse((child) => {
-    if (child instanceof THREE.Mesh) {
-      geos.add(child.geometry);
-      const list = Array.isArray(child.material)
-        ? child.material
-        : [child.material];
-      for (const m of list) mats.add(m);
-    }
-  });
-  geos.forEach((g) => g.dispose());
-  mats.forEach((m) => m.dispose());
+  disposeCelObjectTree(root);
 }
 
 /**

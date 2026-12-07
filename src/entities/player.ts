@@ -8,6 +8,7 @@ import {
 } from '../game/collision';
 import {
   ARENA_RADIUS,
+  BEACON_FIRE_MULTIPLIER,
   FEVER_FIRE_MULTIPLIER,
   LOTUS_SPEED_SURGE_DURATION,
   LOTUS_SPEED_SURGE_MULT,
@@ -126,6 +127,7 @@ export class Player {
   };
 
   private biomeConfig: BiomeConfig = DESERT_BIOME;
+  private realmMasteryStacks = 0;
 
   private readonly scene: THREE.Scene;
   private readonly characterPivot = new THREE.Group();
@@ -760,10 +762,13 @@ export class Player {
   }
 
   /**
-   * Transitions the hero into the next biome while preserving all earned
-   * upgrade levels and max HP, refilling HP, and resetting arena state.
+   * Prestige Reset + Realm Mastery: resets upgrades cleanly to Lv.0 so every
+   * biome is a fresh build-crafting challenge, grants +1 permanent Max HP (cap 8)
+   * and +1 Realm Mastery stack (+10% fire rate & +6% move speed per cleared realm).
    */
   public carryOverRankAndSwapBiome(config: BiomeConfig): void {
+    this.realmMasteryStacks += 1;
+    this.maxHp = Math.min(8, PLAYER_BASE_MAX_HP + this.realmMasteryStacks);
     this.hp = this.maxHp;
     this.position.set(0, 0, 0);
     this.group.position.set(0, 0, 0);
@@ -771,25 +776,43 @@ export class Player {
     this.aimYaw = 0;
     this.currentAimOffset = 0;
     this.hasActiveTarget = false;
+    this.chakramsEvolvedVisual = false;
     this.invulnTimer = 0;
     this.hitFlashTimer = 0;
     this.speedSurgeTimer = 0;
     this.muzzleTimer = 0;
     this.attackPulse = 0;
     this.popScale = 1;
-    this.novaCooldown = this.upgrades.sunstoneNova > 0 ? 1.2 : 2.5;
-    this.novaAnimTimer = 0;
-    this.novaRing.visible = false;
+    this.aegisReady = true;
+    this.aegisTimer = 0;
     this.aegisShatterTimer = 0;
     this.aegisShatterRing.visible = false;
+    this.mineDropCooldown = 1.6;
+    this.zephyrDeflectCooldown = 2.4;
     this.zephyrPulseTimer = 0;
     this.zephyrPulseRing.visible = false;
+    this.cinderAuraTimer = 0.65;
     this.cinderPulseTimer = 0;
     this.cinderPulseRing.visible = false;
+    this.novaCooldown = 2.5;
+    this.novaAnimTimer = 0;
+    this.novaRing.visible = false;
     this.targetReticle.visible = false;
+    this.upgrades = {
+      fireRate: 0,
+      moveSpeed: 0,
+      multiShot: 0,
+      orbitShield: 0,
+      piercing: 0,
+      magnet: 0,
+      vitality: 0,
+      sunstoneNova: 0,
+    };
     this.characterPivot.visible = true;
     this.characterPivot.rotation.set(0, 0, 0);
     this.dustSpawnTimer = 0;
+    this.clearDustPuffs();
+    this.clearWhirlpoolMines();
 
     this.setBiome(config);
   }
@@ -807,6 +830,7 @@ export class Player {
     this.hasActiveTarget = false;
     this.chakramsEvolvedVisual = false;
 
+    this.realmMasteryStacks = 0;
     this.maxHp = PLAYER_BASE_MAX_HP;
     this.hp = this.maxHp;
     this.invulnTimer = 0;
@@ -920,16 +944,24 @@ export class Player {
 
   public getMoveSpeed(): number {
     const surgeMult = this.speedSurgeTimer > 0 ? LOTUS_SPEED_SURGE_MULT : 1;
-    return PLAYER_BASE_SPEED * (1 + this.upgrades.moveSpeed * 0.14) * surgeMult;
+    const masteryMult = 1 + this.realmMasteryStacks * 0.06;
+    return (
+      PLAYER_BASE_SPEED *
+      (1 + this.upgrades.moveSpeed * 0.14) *
+      masteryMult *
+      surgeMult
+    );
   }
 
   public getFireInterval(beaconBoost: boolean, feverActive = false): number {
-    let rateMult = 1 + this.upgrades.fireRate * 0.22;
+    let rateMult =
+      (1 + this.upgrades.fireRate * 0.22) *
+      (1 + this.realmMasteryStacks * 0.1);
     if (feverActive) {
       rateMult *= FEVER_FIRE_MULTIPLIER;
     }
     const base = PLAYER_BASE_FIRE_INTERVAL / rateMult;
-    return beaconBoost ? base * 0.5 : base;
+    return beaconBoost ? base / BEACON_FIRE_MULTIPLIER : base;
   }
 
   public getProjectileCount(): number {

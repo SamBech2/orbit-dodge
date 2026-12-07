@@ -74,4 +74,23 @@ Players can choose their starting realm live on the Start Screen across a respon
    - Synthesizes distinct zero-asset Web Audio cues tailored to each realm's kit: golden bow twangs (Desert), crystalline ice chimes (Tundra), airy spinning blade whirrs (Rainforest), crackling electric zings (Alpine), deep molten magma thumps (Volcanic), and punchy naval cannon booms (Waterworld), plus dedicated Frost Aegis shatter / Ironclad Hull clang blocks, ascending pentatonic Alpine Wind-Chime harmonies, and mythic Realm Portal open/enter chord swells.
 9. **Wave 10 Biome Lord Lock & 3D Realm Portal Progression:**
    - Waves 1–9 escalate every 20 seconds (Wave 5 spawns a mid-stage Biome Lord that drops a double-upgrade Relic Chest).
-   - Reaching Wave 10 locks progression and summons the scaled **Wave 10 Biome Lord** (`isRealmBoss`). Defeating the Biome Lord marks the realm cleared and opens a dramatic 3D **Realm Transition Portal** with a directional HUD pointer; stepping or sailing inside advances to the next realm (carrying over score, level, upgrades, and full HP) or crowns the player with **Grand Victory** after conquering all 6 active realms.
+   - Reaching Wave 10 locks progression and summons the scaled **Wave 10 Biome Lord** (`isRealmBoss`, `1.65×` HP). Defeating the Biome Lord marks the realm cleared and opens a dramatic 3D **Realm Transition Portal** with a directional HUD pointer.
+
+## v11 Cel-Shaded Overhaul (`feat/v11-cel-shaded-overhaul`)
+1. **Concept 2B Playable Hero (`src/entities/heroModels.ts` & `src/entities/celMaterial.ts`):**
+   - Redesigned into an expressive cel-shaded **Nomadic Warrior-Archer** (*Hades* / *Prince of Persia* style) using 3-step `MeshToonMaterial` + crisp dark `BackSide` ink outlines, sunlit sculpted face, windswept dark hair, golden brow band, draped shawl, turquoise-gold sash, and biome-specific outfits & weapons across all 6 realms (including a tricorn-hatted **Corsair Pirate Captain** steering the cel-shaded **Gilded Sloop** in Waterworld).
+2. **Zero Re-Skins — Distinct Creature Families Per Biome:**
+   - **Tundra:** Frost Goblin, Snowy Owl Swooper, Glacial Frost-Centipede, Woolly Snow-Yeti, Tundra Woolly Mammoth, Floating Ice-Prism Elemental, Ancient Frost Giant Ymir.
+   - **Rainforest:** Giant Poison Dart-Frog, Spotted Jungle Jaguar, Emerald Tree-Python, Giant Jungle Tarantula, Ancient Living Treant, Carnivorous Spore Pitcher-Plant, Quetzal Canopy Dragon.
+   - **Alpine:** Winged Stone Gargoyle, Golden Mountain Eagle, Alpine Wind-Wisp Ribbon, Armored Mountain Ibex, Crag Stone Troll, Floating Storm-Bell Shrine, Royal Storm Griffin.
+   - **Volcanic:** Cackling Fire Imp, Bouncing Lava-Slime, Magma Salamander, Obsidian Rhinoceros-Beetle, Molten Magma Golem, Floating Ember-Eye Beholder, Inferno Magma Dragon.
+   - **Waterworld:** Corsair Boarding Skiff, Reef Hammerhead Shark, Electric Sea-Serpent, Colossal Armored Hermit-Crab, Rival Red-Sail Enemy Brigantine, Bioluminescent Storm-Jellyfish, Abyssal Kraken (8 writhing sucker tentacles).
+3. **Organic GLSL Biome Arena Floors, Asymmetric Layouts & Dense Near-Perimeter Vistas (`src/game/terrainShader.ts`, `src/game/nearRimScenery.ts`):**
+   - Replaced color-swapped tiled floors with `createArenaFloorMaterial(mode)` (wind-rippled golden sand, cracked blue frozen lake + snowbanks, mossy jungle loam + creeping roots + dappled sunlight, wildflower alpine meadow + gravel trail + granite, cracked basalt + pulsing magma fissures).
+   - Replaced uniform 4-archway layouts with distinct asymmetric arena geometries per biome (including **3 Palm-Topped Sandy Mini-Atoll Islands** & zero land archways in Waterworld).
+   - Packed characteristic landmarks right into the visible `r = 50–76` near-perimeter band across all 6 biomes (palm oases & Petra obelisks, Nordic pines & cliff watchtowers, layered jungle canopy & Mayan waterfalls, alpine chalets & snow-capped peaks, outer molten lava moat & obsidian bastions, rotating striped coastal lighthouse, pirate harbor fort & tropical islands).
+4. **Fixed WebAudio Unlock + Layered SFX + Biome Ambience (`src/game/audio.ts`):**
+   - Auto-unlocks `AudioContext` on any pointer/touch/key gesture and inside unmute, routes through a `DynamicsCompressorNode`, layers filtered noise bursts with crisp pitched sweeps, and adds a subtle toggleable procedural ambient soundscape for each biome.
+5. **Prestige Reset + Realm Mastery Progression Balance:**
+   - Advancing through a Realm Portal resets upgrades cleanly to Lv. 0 so every biome is a fresh build-crafting challenge while retaining **Cumulative Score**, **+1 permanent Max HP** per cleared realm (capped at `8`), and **+10% Realm Mastery** (+10% fire rate & +6% move speed per cleared realm). Enemy difficulty scales steeply across realms (**+45% HP**, **+8% speed**, tighter spawn pacing), with tightened Beacon (`1.65×`) and Fever (`1.22×`) multipliers.
+
