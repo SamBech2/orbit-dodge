@@ -28,6 +28,7 @@ export interface EnemyUpdateCallbacks {
   onBossMaterialize?: () => void;
   onWarlordSlam?: (x: number, z: number, radius: number) => void;
   onWarlordSummon?: (x: number, z: number) => void;
+  onVenomTick?: (enemy: EnemyEntity, damage: number) => void;
 }
 
 export interface EnemyEntity {
@@ -50,6 +51,12 @@ export interface EnemyEntity {
   chillTimer: number;
   isChillTinted: boolean;
   chillRing: THREE.Mesh | null;
+  venomTimer: number;
+  venomTickTimer: number;
+  isVenomTinted: boolean;
+  venomRing: THREE.Mesh | null;
+  venomRingPulse: number;
+  statusTint: 'none' | 'chill' | 'venom' | 'both';
   hitFlashTimer: number;
   wasFlashing: boolean;
   popScale: number;
@@ -135,7 +142,8 @@ export class EnemyManager {
   private readonly impactRingGeo: THREE.RingGeometry;
   private readonly chillRingGeo: THREE.RingGeometry;
   private readonly chillRingMat: THREE.MeshBasicMaterial;
-  private readonly chillBaseEmissive = new WeakMap<
+  private readonly venomRingMat: THREE.MeshBasicMaterial;
+  private readonly statusBaseEmissive = new WeakMap<
     THREE.MeshStandardMaterial,
     { emissive: number; intensity: number }
   >();
@@ -169,6 +177,14 @@ export class EnemyManager {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
+    this.venomRingMat = new THREE.MeshBasicMaterial({
+      color: 0x52f57c,
+      transparent: true,
+      opacity: 0.6,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
     this.acolyteShotGeo = new THREE.OctahedronGeometry(0.26, 0);
     this.acolyteShotMat = new THREE.MeshStandardMaterial({
       color: 0x9bd3ff,
@@ -197,6 +213,12 @@ export class EnemyManager {
     if (biomeId === 'tundra') {
       this.acolyteShotMat.color.setHex(0x9effed);
       this.acolyteShotMat.emissive.setHex(0x2fd6b8);
+    } else if (biomeId === 'rainforest') {
+      this.acolyteShotMat.color.setHex(0x8eff9c);
+      this.acolyteShotMat.emissive.setHex(0x2ad665);
+    } else if (biomeId === 'alpine') {
+      this.acolyteShotMat.color.setHex(0xa8e6ff);
+      this.acolyteShotMat.emissive.setHex(0x3ea8f5);
     } else if (biomeId === 'waterworld') {
       this.acolyteShotMat.color.setHex(0x8ef7ff);
       this.acolyteShotMat.emissive.setHex(0x22b5cf);
@@ -261,8 +283,8 @@ export class EnemyManager {
     } else {
       enemy.chillRing.visible = true;
     }
-    if (enemy.hitFlashTimer <= 0 && !enemy.wasFlashing && !enemy.isChillTinted) {
-      this.setEnemyChillTint(enemy, true);
+    if (enemy.hitFlashTimer <= 0 && !enemy.wasFlashing) {
+      this.syncEnemyStatusTint(enemy);
     }
   }
 
@@ -278,6 +300,43 @@ export class EnemyManager {
       const hitDist = radius + enemy.radius;
       if (dx * dx + dz * dz <= hitDist * hitDist) {
         this.applyChill(enemy, duration);
+      }
+    }
+  }
+
+  public applyVenom(enemy: EnemyEntity, duration = 3.2): void {
+    const wasVenomed = enemy.venomTimer > 0;
+    enemy.venomTimer = Math.max(enemy.venomTimer, duration);
+    if (!wasVenomed) {
+      enemy.venomTickTimer = 0.65;
+    }
+    if (!enemy.venomRing) {
+      const ring = new THREE.Mesh(this.chillRingGeo, this.venomRingMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(enemy.x, 0.07, enemy.z);
+      ring.scale.setScalar(enemy.radius * 1.32);
+      this.scene.add(ring);
+      enemy.venomRing = ring;
+    } else {
+      enemy.venomRing.visible = true;
+    }
+    if (enemy.hitFlashTimer <= 0 && !enemy.wasFlashing) {
+      this.syncEnemyStatusTint(enemy);
+    }
+  }
+
+  public venomEnemiesInRadius(
+    cx: number,
+    cz: number,
+    radius: number,
+    duration = 3.4,
+  ): void {
+    for (const enemy of this.enemies) {
+      const dx = enemy.x - cx;
+      const dz = enemy.z - cz;
+      const hitDist = radius + enemy.radius;
+      if (dx * dx + dz * dz <= hitDist * hitDist) {
+        this.applyVenom(enemy, duration);
       }
     }
   }
@@ -555,6 +614,52 @@ export class EnemyManager {
     return matches.map(({ x, z }) => ({ x, z }));
   }
 
+  public findNearestExcluding(
+    fromX: number,
+    fromZ: number,
+    maxRange: number,
+    excludeIds: Set<number>,
+  ): EnemyEntity | null {
+    let best: EnemyEntity | null = null;
+    let bestDistSq = maxRange * maxRange;
+
+    for (const enemy of this.enemies) {
+      if (enemy.hp <= 0 || excludeIds.has(enemy.id)) continue;
+      const dx = enemy.x - fromX;
+      const dz = enemy.z - fromZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= bestDistSq) {
+        bestDistSq = distSq;
+        best = enemy;
+      }
+    }
+    return best;
+  }
+
+  public findNearbyExcluding(
+    fromX: number,
+    fromZ: number,
+    maxRange: number,
+    excludeIds: Set<number>,
+    maxCount: number,
+  ): EnemyEntity[] {
+    if (maxCount <= 0) return [];
+    const maxDistSq = maxRange * maxRange;
+    const candidates: Array<{ enemy: EnemyEntity; distSq: number }> = [];
+
+    for (const enemy of this.enemies) {
+      if (enemy.hp <= 0 || excludeIds.has(enemy.id)) continue;
+      const dx = enemy.x - fromX;
+      const dz = enemy.z - fromZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= maxDistSq) {
+        candidates.push({ enemy, distSq });
+      }
+    }
+    candidates.sort((a, b) => a.distSq - b.distSq);
+    return candidates.slice(0, maxCount).map((c) => c.enemy);
+  }
+
   public removeEnemyProjectileAt(index: number): void {
     const ep = this.enemyProjectiles[index];
     if (!ep) return;
@@ -699,6 +804,7 @@ export class EnemyManager {
 
     // 2. Update active enemies
     const convergeBoost = beaconConverge ? 1.18 : 1.0;
+    const venomTickTargets: EnemyEntity[] = [];
 
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
@@ -892,6 +998,19 @@ export class EnemyManager {
         e.chillTimer = Math.max(0, e.chillTimer - dt);
       }
 
+      if (e.venomTimer > 0) {
+        e.venomTimer = Math.max(0, e.venomTimer - dt);
+        e.venomTickTimer -= dt;
+        if (e.venomTickTimer <= 0) {
+          e.venomTickTimer = Math.max(0.05, e.venomTickTimer + 0.65);
+          e.venomRingPulse = 1;
+          venomTickTargets.push(e);
+        }
+        if (e.venomTimer <= 0) {
+          e.venomTickTimer = 0;
+        }
+      }
+
       const zoneMult = getHazardZoneSpeedMultiplier(e.x, e.z);
       const chillMult = e.chillTimer > 0 ? 0.65 : 1.0;
       const blend = 1 - Math.exp(-8.5 * dt);
@@ -957,6 +1076,23 @@ export class EnemyManager {
         }
       }
 
+      // Update venom bioluminescent ring overlay
+      if (e.venomRing) {
+        if (e.venomTimer > 0) {
+          e.venomRing.visible = true;
+          e.venomRing.position.set(e.x, 0.07, e.z);
+          e.venomRing.rotation.z -= dt * 2.2;
+          if (e.venomRingPulse > 0) {
+            e.venomRingPulse = Math.max(0, e.venomRingPulse - dt * 4.5);
+          }
+          e.venomRing.scale.setScalar(
+            e.radius * (1.32 + e.venomRingPulse * 0.32),
+          );
+        } else {
+          e.venomRing.visible = false;
+        }
+      }
+
       // Update diegetic world-space HP bar billboarding above heavy enemies
       if (e.hpBarGroup) {
         e.hpBarGroup.position.set(e.x, e.hpBarHeight, e.z);
@@ -971,7 +1107,9 @@ export class EnemyManager {
       if (e.hitFlashTimer > 0) {
         e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
         if (!e.wasFlashing) {
+          e.statusTint = 'none';
           e.isChillTinted = false;
+          e.isVenomTinted = false;
           e.rig.setHitFlash(true);
           e.wasFlashing = true;
         }
@@ -979,17 +1117,24 @@ export class EnemyManager {
         if (e.wasFlashing) {
           e.rig.setHitFlash(false);
           e.wasFlashing = false;
+          e.statusTint = 'none';
           e.isChillTinted = false;
+          e.isVenomTinted = false;
         }
-        if (e.chillTimer > 0 && !e.isChillTinted) {
-          this.setEnemyChillTint(e, true);
-        } else if (e.chillTimer <= 0 && e.isChillTinted) {
-          this.setEnemyChillTint(e, false);
-        }
+        this.syncEnemyStatusTint(e);
       }
 
       if (e.shieldHitCooldown > 0) {
         e.shieldHitCooldown = Math.max(0, e.shieldHitCooldown - dt);
+      }
+    }
+
+    // Dispatch Venom DoT ticks safely outside enemy iteration so kills/removals cannot skip enemies
+    if (venomTickTargets.length > 0 && callbacks?.onVenomTick) {
+      for (const enemy of venomTickTargets) {
+        if (enemy.hp > 0 && this.enemies.includes(enemy)) {
+          callbacks.onVenomTick(enemy, 1);
+        }
       }
     }
 
@@ -1072,9 +1217,15 @@ export class EnemyManager {
     // Directional ground telegraph stripe for Acolyte, Scorpion & Juggernaut
     let aimLine: THREE.Mesh | null = null;
     if (kind === 'acolyte' || kind === 'scorpion' || kind === 'juggernaut') {
+      const acolyteColor =
+        this.biomeId === 'rainforest'
+          ? 0x52f28e
+          : this.biomeId === 'alpine'
+            ? 0x72d4ff
+            : PALETTE.enemyProjectile;
       const lineColor =
         kind === 'acolyte'
-          ? PALETTE.enemyProjectile
+          ? acolyteColor
           : kind === 'scorpion'
             ? 0xff4942
             : PALETTE.goldPickup;
@@ -1196,6 +1347,12 @@ export class EnemyManager {
       chillTimer: 0,
       isChillTinted: false,
       chillRing: null,
+      venomTimer: 0,
+      venomTickTimer: 0,
+      isVenomTinted: false,
+      venomRing: null,
+      venomRingPulse: 0,
+      statusTint: 'none',
       hitFlashTimer: 0,
       wasFlashing: false,
       popScale: 0.22,
@@ -1223,8 +1380,24 @@ export class EnemyManager {
     });
   }
 
-  private setEnemyChillTint(enemy: EnemyEntity, active: boolean): void {
-    enemy.isChillTinted = active;
+  private getDesiredStatusTint(
+    enemy: EnemyEntity,
+  ): 'none' | 'chill' | 'venom' | 'both' {
+    const chilled = enemy.chillTimer > 0;
+    const venomed = enemy.venomTimer > 0;
+    if (chilled && venomed) return 'both';
+    if (venomed) return 'venom';
+    if (chilled) return 'chill';
+    return 'none';
+  }
+
+  private syncEnemyStatusTint(enemy: EnemyEntity): void {
+    const desired = this.getDesiredStatusTint(enemy);
+    if (desired === enemy.statusTint) return;
+    enemy.statusTint = desired;
+    enemy.isChillTinted = desired === 'chill' || desired === 'both';
+    enemy.isVenomTinted = desired === 'venom' || desired === 'both';
+
     enemy.rig.root.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
       const mats = Array.isArray(child.material)
@@ -1232,17 +1405,27 @@ export class EnemyManager {
         : [child.material];
       for (const m of mats) {
         if (!(m instanceof THREE.MeshStandardMaterial)) continue;
-        if (active) {
-          if (!this.chillBaseEmissive.has(m)) {
-            this.chillBaseEmissive.set(m, {
+        if (desired !== 'none') {
+          let orig = this.statusBaseEmissive.get(m);
+          if (!orig) {
+            orig = {
               emissive: m.emissive.getHex(),
               intensity: m.emissiveIntensity,
-            });
+            };
+            this.statusBaseEmissive.set(m, orig);
           }
-          m.emissive.setHex(0x46d8ff);
-          m.emissiveIntensity = Math.max(m.emissiveIntensity, 0.36);
+          if (desired === 'chill') {
+            m.emissive.setHex(0x46d8ff);
+            m.emissiveIntensity = Math.max(orig.intensity, 0.36);
+          } else if (desired === 'venom') {
+            m.emissive.setHex(0x44f078);
+            m.emissiveIntensity = Math.max(orig.intensity, 0.42);
+          } else {
+            m.emissive.setHex(0x36ebbd);
+            m.emissiveIntensity = Math.max(orig.intensity, 0.42);
+          }
         } else {
-          const orig = this.chillBaseEmissive.get(m);
+          const orig = this.statusBaseEmissive.get(m);
           if (orig) {
             m.emissive.setHex(orig.emissive);
             m.emissiveIntensity = orig.intensity;
@@ -1314,6 +1497,9 @@ export class EnemyManager {
     if (enemy.chillRing) {
       this.scene.remove(enemy.chillRing);
     }
+    if (enemy.venomRing) {
+      this.scene.remove(enemy.venomRing);
+    }
     if (enemy.aimLine) {
       this.scene.remove(enemy.aimLine);
       (enemy.aimLine.material as THREE.Material).dispose();
@@ -1343,18 +1529,21 @@ export class EnemyManager {
   }
 
   private spawnSandEruption(x: number, z: number, count: number): void {
-    const primaryColor =
-      this.biomeId === 'tundra'
-        ? 0xdcf8ff
-        : this.biomeId === 'waterworld'
-          ? 0xd8fbff
-          : 0xffd28a;
-    const secondaryColor =
-      this.biomeId === 'tundra'
-        ? 0x8ce2ff
-        : this.biomeId === 'waterworld'
-          ? 0x62e2d6
-          : 0xe3be8d;
+    let primaryColor = 0xffd28a;
+    let secondaryColor = 0xe3be8d;
+    if (this.biomeId === 'tundra') {
+      primaryColor = 0xdcf8ff;
+      secondaryColor = 0x8ce2ff;
+    } else if (this.biomeId === 'rainforest') {
+      primaryColor = 0x7ef2a2;
+      secondaryColor = 0x2f8f54;
+    } else if (this.biomeId === 'alpine') {
+      primaryColor = 0xe6f6ff;
+      secondaryColor = 0x78c8ff;
+    } else if (this.biomeId === 'waterworld') {
+      primaryColor = 0xd8fbff;
+      secondaryColor = 0x62e2d6;
+    }
 
     for (let i = 0; i < count; i++) {
       const mat = new THREE.MeshBasicMaterial({

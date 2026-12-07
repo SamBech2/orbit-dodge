@@ -470,3 +470,307 @@ export function createOceanWaterMaterial(): THREE.ShaderMaterial {
   });
 }
 
+/**
+ * Custom GLSL Dense Rainforest Terrain Shader:
+ * - Lush mossy jungle soil ripples & organic root-loam micro-undulations in world space
+ * - Dappled golden canopy sun-spots breathing gently across sunlit jungle terraces
+ * - Stratified mossy limestone cliff rock with clinging emerald moss veins on steeper slopes
+ * - Dark-jade shaded valley basins & seamless humid emerald-gold horizon fog
+ */
+export function createRainforestTerrainMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(0.45, 0.54, -0.71).normalize() },
+      uMossLight: { value: new THREE.Color(0x63ad5a) },
+      uMossShadow: { value: new THREE.Color(0x1b4738) },
+      uSoilTone: { value: new THREE.Color(0x3a4d32) },
+      uCliffRock: { value: new THREE.Color(0x4b5c4f) },
+      uCliffStrata: { value: new THREE.Color(0x849674) },
+      uCanopySun: { value: new THREE.Color(0xffe796) },
+      uFogColor: { value: new THREE.Color(0x7cb088) },
+      uFogNear: { value: 64.0 },
+      uFogFar: { value: 185.0 },
+      uTime: { value: 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying float vFogDepth;
+
+      void main() {
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPosition.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vec4 mvPos = viewMatrix * worldPosition;
+        vFogDepth = -mvPos.z;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      uniform vec3 uMossLight;
+      uniform vec3 uMossShadow;
+      uniform vec3 uSoilTone;
+      uniform vec3 uCliffRock;
+      uniform vec3 uCliffStrata;
+      uniform vec3 uCanopySun;
+      uniform vec3 uFogColor;
+      uniform float uFogNear;
+      uniform float uFogFar;
+      uniform float uTime;
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying float vFogDepth;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(129.37, 419.17));
+        p += dot(p, p + 38.41);
+        return fract(p.x * p.y);
+      }
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+
+        // Separate gentle mossy jungle terraces from steep limestone cliff walls
+        float slopeFactor = 1.0 - clamp(N.y, 0.0, 1.0);
+        float mossMask = 1.0 - smoothstep(0.18, 0.44, slopeFactor);
+
+        // Lush mossy jungle soil ripples & organic forest-floor undulations
+        float ripplePhaseA =
+          vWorldPos.x * 0.88 + vWorldPos.z * 0.56 +
+          sin(vWorldPos.z * 0.16 + vWorldPos.x * 0.07) * 2.1;
+        float ripplePhaseB =
+          vWorldPos.x * 0.46 - vWorldPos.z * 0.94 +
+          cos(vWorldPos.x * 0.14 - vWorldPos.z * 0.09) * 1.9;
+        float microSoil =
+          sin(vWorldPos.x * 2.35 + vWorldPos.z * 1.85) * 0.045;
+        float soilSlopeX = cos(ripplePhaseA) * 0.105 + microSoil;
+        float soilSlopeZ = sin(ripplePhaseB) * 0.095 - microSoil * 0.7;
+
+        // Subtle limestone strata ledge faceting on steeper canyon cliffs
+        float cliffLedge =
+          cos(vWorldPos.y * 2.4 + sin(vWorldPos.x * 0.09) * 1.4) * 0.09 * (1.0 - mossMask);
+
+        vec3 perturbedN = normalize(
+          N + vec3(
+            soilSlopeX * mossMask + cliffLedge,
+            0.0,
+            soilSlopeZ * mossMask
+          )
+        );
+
+        float ndl = dot(perturbedN, uSunDir);
+        float sunLit = smoothstep(-0.20, 0.70, ndl);
+
+        // Stratified mossy limestone cliff rock on steeper slopes
+        float strata =
+          sin(vWorldPos.y * 2.15 + sin(vWorldPos.x * 0.085 - vWorldPos.z * 0.075) * 1.75) * 0.5 + 0.5;
+        vec3 limestone = mix(uCliffRock, uCliffStrata, smoothstep(0.32, 0.76, strata));
+        float hangingMossWave =
+          sin(vWorldPos.x * 0.34 + vWorldPos.z * 0.29 + sin(vWorldPos.y * 0.42) * 0.9) * 0.5 + 0.5;
+        float cliffMossVeins =
+          smoothstep(0.52, 0.86, hangingMossWave) * smoothstep(0.36, 0.82, strata);
+        vec3 cliffColor = mix(limestone, mix(uMossShadow, uMossLight, 0.48), cliffMossVeins * 0.68);
+        cliffColor *= mix(0.68, 1.08, sunLit);
+
+        // Rich mossy jungle floor with humid loam patches
+        float soilPatch =
+          sin(vWorldPos.x * 0.068 + vWorldPos.z * 0.052) *
+          cos(vWorldPos.x * 0.044 - vWorldPos.z * 0.074) * 0.5 + 0.5;
+        vec3 sunlitMoss = mix(uSoilTone, uMossLight, smoothstep(0.24, 0.78, soilPatch));
+        vec3 floorColor = mix(uMossShadow, sunlitMoss, sunLit);
+
+        vec3 baseColor = mix(cliffColor, floorColor, mossMask);
+
+        // Dappled golden canopy sun-spots breathing gently across the jungle floor
+        vec2 swayA = vec2(sin(uTime * 0.34) * 0.36, cos(uTime * 0.27) * 0.30);
+        vec2 swayB = vec2(cos(uTime * 0.23) * 0.26, sin(uTime * 0.31) * 0.24);
+        vec2 uvA = vWorldPos.xz * 0.155 + swayA;
+        vec2 uvB = vWorldPos.xz * 0.285 - swayB;
+        float leafGapA =
+          sin(uvA.x + sin(uvA.y * 1.25)) * cos(uvA.y - cos(uvA.x * 1.15)) * 0.5 + 0.5;
+        float leafGapB =
+          sin(uvB.x * 1.18 - uvB.y + sin(uvB.y * 0.8)) * 0.5 + 0.5;
+        float sunDapple =
+          smoothstep(0.46, 0.84, leafGapA) *
+          smoothstep(0.38, 0.82, leafGapB) *
+          smoothstep(0.05, 0.68, sunLit);
+        float dappleStrength = mix(0.35, 1.0, mossMask);
+        baseColor = mix(baseColor, baseColor * 0.72 + uCanopySun * 0.56, sunDapple * 0.58 * dappleStrength);
+
+        // Humid emerald-gold dew sheen & subtle sunlit leaf sparkles
+        vec3 H = normalize(uSunDir + V);
+        float ndh = max(dot(perturbedN, H), 0.0001);
+        float dewSheen = pow(ndh, 18.0) * 0.16 * mossMask * (0.45 + 0.55 * sunDapple);
+        float dewCell = hash21(floor(vWorldPos.xz * 2.5));
+        float dewGlint = step(0.87, dewCell) * pow(ndh, 36.0) * sunDapple * mossMask * 0.65;
+        baseColor += mix(vec3(0.66, 0.96, 0.68), uCanopySun, 0.62) * (dewSheen + dewGlint);
+
+        // Dark-jade shaded valley basins for rich terraced jungle depth
+        float basinDepth = smoothstep(-5.6, 3.6, vWorldPos.y);
+        vec3 deepJadeTint = vec3(0.08, 0.24, 0.21);
+        baseColor = mix(baseColor * 0.68 + deepJadeTint * 0.32, baseColor * 1.05, basinDepth);
+
+        // Seamless humid emerald-gold atmospheric horizon fog
+        float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth);
+        float sunMistAlign = pow(max(dot(-V, uSunDir), 0.0001), 3.0);
+        vec3 humidFog = mix(uFogColor, mix(uFogColor, uCanopySun, 0.34), sunMistAlign * 0.45);
+        vec3 finalColor = mix(baseColor, humidFog, fogFactor);
+
+        gl_FragColor = vec4(finalColor, 1.0);
+      }
+    `,
+  });
+}
+
+/**
+ * Custom GLSL Alpine Valley Terrain Shader:
+ * - Crisp sunlit alpine meadow grass with gentle wind-swept waves across valley foothills
+ * - Slope & elevation blending into stratified alpine granite and bright snow-capped high ridges
+ * - Warm golden dawn grazing sheen across grass crests, granite crags, and snow peaks
+ * - Seamless distance blending into crisp sky-blue mountain mist fog
+ */
+export function createAlpineTerrainMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(0.52, 0.44, -0.73).normalize() },
+      uMeadowLight: { value: new THREE.Color(0x88bd6a) },
+      uMeadowShadow: { value: new THREE.Color(0x3f6c5a) },
+      uGraniteBase: { value: new THREE.Color(0x6c798a) },
+      uGraniteStrata: { value: new THREE.Color(0xa9b6c4) },
+      uSnowLight: { value: new THREE.Color(0xf6fbff) },
+      uSnowShadow: { value: new THREE.Color(0x8eb1d8) },
+      uDawnSheen: { value: new THREE.Color(0xffe7ab) },
+      uFogColor: { value: new THREE.Color(0xc8daec) },
+      uFogNear: { value: 70.0 },
+      uFogFar: { value: 205.0 },
+      uTime: { value: 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying float vFogDepth;
+
+      void main() {
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPosition.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vec4 mvPos = viewMatrix * worldPosition;
+        vFogDepth = -mvPos.z;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      uniform vec3 uMeadowLight;
+      uniform vec3 uMeadowShadow;
+      uniform vec3 uGraniteBase;
+      uniform vec3 uGraniteStrata;
+      uniform vec3 uSnowLight;
+      uniform vec3 uSnowShadow;
+      uniform vec3 uDawnSheen;
+      uniform vec3 uFogColor;
+      uniform float uFogNear;
+      uniform float uFogFar;
+      uniform float uTime;
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying float vFogDepth;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(125.73, 389.41));
+        p += dot(p, p + 41.29);
+        return fract(p.x * p.y);
+      }
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+
+        float slopeFactor = 1.0 - clamp(N.y, 0.0, 1.0);
+
+        // Elevation-contour noise for natural alpine timberline & snowline transitions
+        float elevContour =
+          sin(vWorldPos.x * 0.058 + vWorldPos.z * 0.046) * 2.4 +
+          cos(vWorldPos.x * 0.13 - vWorldPos.z * 0.11) * 1.1;
+        float elev = vWorldPos.y + elevContour;
+
+        // Alpine meadow thrives on lower & mid gentler slopes
+        float flatMask = 1.0 - smoothstep(0.16, 0.40, slopeFactor);
+        float meadowMask = flatMask * (1.0 - smoothstep(7.5, 14.5, elev));
+
+        // Bright snow-capped high ridges cling to upper slopes while sheer crags expose granite
+        float highElevMask = smoothstep(10.5, 19.5, elev);
+        float snowMask = highElevMask * (1.0 - smoothstep(0.28, 0.58, slopeFactor));
+
+        // Subtle wind-swept grass ripples & crisp alpine granite faceting
+        float grassWind =
+          sin(vWorldPos.x * 0.62 - vWorldPos.z * 0.44 - uTime * 1.45 + sin(vWorldPos.z * 0.14) * 1.8);
+        float grassFine = cos(vWorldPos.x * 2.1 + vWorldPos.z * 1.7) * 0.04;
+        float graniteFacet =
+          cos(vWorldPos.y * 2.7 + vWorldPos.x * 0.24 - vWorldPos.z * 0.18) * 0.085 * (1.0 - meadowMask);
+
+        vec3 perturbedN = normalize(
+          N + vec3(
+            (grassWind * 0.08 + grassFine) * meadowMask + graniteFacet,
+            0.0,
+            (-grassWind * 0.055 + grassFine * 0.6) * meadowMask
+          )
+        );
+
+        float ndl = dot(perturbedN, uSunDir);
+        float sunLit = smoothstep(-0.18, 0.68, ndl);
+
+        // Stratified alpine granite with tilted sedimentary veins & bright quartz ledges
+        float graniteStrata =
+          sin(vWorldPos.y * 1.95 + vWorldPos.x * 0.10 - vWorldPos.z * 0.08 + sin(vWorldPos.x * 0.06) * 1.4) * 0.5 + 0.5;
+        vec3 rockBase = mix(uGraniteBase, uGraniteStrata, smoothstep(0.30, 0.76, graniteStrata));
+        vec3 graniteColor = rockBase * mix(0.66, 1.14, sunLit);
+
+        // Crisp sunlit alpine meadow grass with rolling wind-wave shimmer
+        float meadowPatch =
+          sin(vWorldPos.x * 0.052 - vWorldPos.z * 0.062) * 0.5 + 0.5;
+        vec3 brightMeadow = mix(uMeadowLight * 0.92, uMeadowLight * 1.10, meadowPatch);
+        vec3 meadowColor = mix(uMeadowShadow, brightMeadow, sunLit);
+        meadowColor += vec3(0.06, 0.08, 0.02) * grassWind * sunLit;
+
+        // Bright snow-capped high ridges with cool sky-blue alpine shadows
+        vec3 snowColor = mix(uSnowShadow, uSnowLight, sunLit);
+
+        vec3 baseColor = mix(graniteColor, meadowColor, meadowMask);
+        baseColor = mix(baseColor, snowColor, snowMask);
+
+        // Golden dawn sheen kissing sunlit ridges, grass crests & snow summits
+        vec3 H = normalize(uSunDir + V);
+        float ndh = max(dot(perturbedN, H), 0.0001);
+        float fresnel = pow(max(1.0 - max(dot(N, V), 0.0), 0.0001), 2.8);
+        float dawnBroad = pow(ndh, 12.0) * 0.22 * (0.45 + 0.55 * sunLit);
+        float dawnRim = fresnel * smoothstep(0.0, 0.75, sunLit) * 0.24;
+
+        // Crisp snow summit glints on upper alpine crests
+        float glintCell = hash21(floor(vWorldPos.xz * 2.3));
+        float snowGlint = step(0.84, glintCell) * pow(ndh, 36.0) * snowMask * 0.9;
+
+        baseColor += uDawnSheen * (dawnBroad + dawnRim);
+        baseColor += vec3(0.96, 0.98, 1.0) * snowGlint;
+
+        // Gentle alpine valley depth shading
+        float valleyShade = smoothstep(-5.5, 4.0, vWorldPos.y);
+        baseColor *= mix(0.86, 1.05, valleyShade);
+
+        // Crisp sky-blue mountain mist horizon fog
+        float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth);
+        float dawnAlign = pow(max(dot(-V, uSunDir), 0.0001), 3.4);
+        vec3 mountainFog = mix(uFogColor, mix(uFogColor, uDawnSheen, 0.28), dawnAlign * 0.42);
+        vec3 finalColor = mix(baseColor, mountainFog, fogFactor);
+
+        gl_FragColor = vec4(finalColor, 1.0);
+      }
+    `,
+  });
+}
+
+

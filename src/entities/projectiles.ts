@@ -19,6 +19,21 @@ export interface Projectile {
   splashRadius: number;
   appliesChill: boolean;
   shatterOnKill: boolean;
+  ricochetLeft: number;
+  appliesVenom: boolean;
+  chainLightningCount: number;
+  spinMesh?: THREE.Object3D;
+}
+
+interface ActiveLightningArc {
+  line: THREE.Line;
+  geometry: THREE.BufferGeometry;
+  material: THREE.LineBasicMaterial;
+  secondaryLine: THREE.Line;
+  secondaryGeometry: THREE.BufferGeometry;
+  secondaryMaterial: THREE.LineBasicMaterial;
+  life: number;
+  maxLife: number;
 }
 
 export interface FireBiomeVolleyOptions {
@@ -34,16 +49,23 @@ export interface FireBiomeVolleyOptions {
   nearbyEnemies?: Array<{ x: number; z: number }>;
 }
 
+const LIGHTNING_ARC_DURATION = 0.18;
+const LIGHTNING_ARC_VERTICES = 6;
+const CHAKRAM_SPIN_SPEED = 16.5;
+
 /**
  * Manages biome-specific hero projectiles using shared per-style geometries & materials:
  *  - Desert (`sunArrows`): Golden Sun-Arrows & Solar Rain blazing volleys
  *  - Tundra (`frostLances`): High-velocity crystalline Frost Lances & radial ice splinters
+ *  - Rainforest (`ricochetChakrams`): Spinning emerald-gold Thorn Chakrams with Venom & ricochets
+ *  - Alpine (`chainLightning`): Blazing sky-gold Storm Spears with 3D Chain Lightning arcs
  *  - Waterworld (`shipBroadsides`): Port/Starboard naval broadside cannonballs + Swivel Bow-Chaser
  */
 export class ProjectileManager {
   public readonly projectiles: Projectile[] = [];
 
   private readonly scene: THREE.Scene;
+  private readonly lightningArcs: ActiveLightningArc[] = [];
 
   // Sun-Arrow shared geometries & materials (Desert)
   private readonly shaftGeo: THREE.CylinderGeometry;
@@ -83,6 +105,34 @@ export class ProjectileManager {
   private readonly cannonEvolvedTrailMat: THREE.MeshBasicMaterial;
   private readonly cannonGlowMat: THREE.SpriteMaterial;
   private readonly cannonEvolvedGlowMat: THREE.SpriteMaterial;
+
+  // Thorn Chakram shared geometries & materials (Rainforest)
+  private readonly chakramRingGeo: THREE.TorusGeometry;
+  private readonly chakramInnerRingGeo: THREE.TorusGeometry;
+  private readonly chakramThornGeo: THREE.ConeGeometry;
+  private readonly chakramCoreGeo: THREE.OctahedronGeometry;
+  private readonly chakramTrailGeo: THREE.ConeGeometry;
+  private readonly chakramBladeMat: THREE.MeshStandardMaterial;
+  private readonly chakramGoldMat: THREE.MeshStandardMaterial;
+  private readonly chakramVenomCoreMat: THREE.MeshStandardMaterial;
+  private readonly chakramEvolvedCoreMat: THREE.MeshStandardMaterial;
+  private readonly chakramTrailMat: THREE.MeshBasicMaterial;
+  private readonly chakramEvolvedTrailMat: THREE.MeshBasicMaterial;
+  private readonly chakramGlowMat: THREE.SpriteMaterial;
+  private readonly chakramEvolvedGlowMat: THREE.SpriteMaterial;
+
+  // Storm Spear shared geometries & materials (Alpine)
+  private readonly stormShaftGeo: THREE.CylinderGeometry;
+  private readonly stormTipGeo: THREE.ConeGeometry;
+  private readonly stormCollarGeo: THREE.TorusGeometry;
+  private readonly stormFinGeo: THREE.OctahedronGeometry;
+  private readonly stormTrailGeo: THREE.ConeGeometry;
+  private readonly stormCoreMat: THREE.MeshStandardMaterial;
+  private readonly stormGoldMat: THREE.MeshStandardMaterial;
+  private readonly stormTrailMat: THREE.MeshBasicMaterial;
+  private readonly stormEvolvedTrailMat: THREE.MeshBasicMaterial;
+  private readonly stormGlowMat: THREE.SpriteMaterial;
+  private readonly stormEvolvedGlowMat: THREE.SpriteMaterial;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -253,6 +303,122 @@ export class ProjectileManager {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
+
+    // 4. Rainforest Thorn Chakrams
+    this.chakramRingGeo = new THREE.TorusGeometry(0.32, 0.068, 7, 18);
+    this.chakramInnerRingGeo = new THREE.TorusGeometry(0.19, 0.032, 6, 12);
+    this.chakramThornGeo = new THREE.ConeGeometry(0.068, 0.24, 4);
+    this.chakramCoreGeo = new THREE.OctahedronGeometry(0.14, 0);
+    this.chakramTrailGeo = new THREE.ConeGeometry(0.24, 1.45, 6);
+
+    this.chakramBladeMat = new THREE.MeshStandardMaterial({
+      color: 0x38d892,
+      emissive: 0x168a58,
+      emissiveIntensity: 0.9,
+      roughness: 0.2,
+      metalness: 0.65,
+    });
+    this.chakramGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xf7cf74,
+      emissive: 0xd99b26,
+      emissiveIntensity: 0.68,
+      roughness: 0.22,
+      metalness: 0.78,
+    });
+    this.chakramVenomCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xd8ff78,
+      emissive: 0x7aff3d,
+      emissiveIntensity: 1.45,
+      roughness: 0.14,
+    });
+    this.chakramEvolvedCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xfff8b5,
+      emissive: 0xa6ff42,
+      emissiveIntensity: 1.65,
+      roughness: 0.12,
+    });
+    this.chakramTrailMat = new THREE.MeshBasicMaterial({
+      color: 0x52f29c,
+      transparent: true,
+      opacity: 0.54,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.chakramEvolvedTrailMat = new THREE.MeshBasicMaterial({
+      color: 0xbef85a,
+      transparent: true,
+      opacity: 0.7,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.chakramGlowMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0x52f29c,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.chakramEvolvedGlowMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xc2ff5e,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    // 5. Alpine Storm Spears (Chain Lightning)
+    this.stormShaftGeo = new THREE.CylinderGeometry(0.044, 0.024, 1.18, 6);
+    this.stormTipGeo = new THREE.ConeGeometry(0.12, 0.44, 5);
+    this.stormCollarGeo = new THREE.TorusGeometry(0.145, 0.026, 6, 12);
+    this.stormFinGeo = new THREE.OctahedronGeometry(0.11, 0);
+    this.stormTrailGeo = new THREE.ConeGeometry(0.165, 2.25, 6);
+
+    this.stormCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xf4fcff,
+      emissive: 0x7ad8ff,
+      emissiveIntensity: 1.45,
+      roughness: 0.12,
+      metalness: 0.2,
+    });
+    this.stormGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xffec99,
+      emissive: 0xffc440,
+      emissiveIntensity: 1.25,
+      roughness: 0.16,
+      metalness: 0.72,
+    });
+    this.stormTrailMat = new THREE.MeshBasicMaterial({
+      color: 0x6cd4ff,
+      transparent: true,
+      opacity: 0.74,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.stormEvolvedTrailMat = new THREE.MeshBasicMaterial({
+      color: 0xffe482,
+      transparent: true,
+      opacity: 0.84,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.stormGlowMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0x78dcff,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.stormEvolvedGlowMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xffe88c,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
   }
 
   public reset(): void {
@@ -260,6 +426,16 @@ export class ProjectileManager {
       this.scene.remove(p.group);
     }
     this.projectiles.length = 0;
+
+    for (const arc of this.lightningArcs) {
+      this.scene.remove(arc.line);
+      this.scene.remove(arc.secondaryLine);
+      arc.geometry.dispose();
+      arc.material.dispose();
+      arc.secondaryGeometry.dispose();
+      arc.secondaryMaterial.dispose();
+    }
+    this.lightningArcs.length = 0;
   }
 
   /**
@@ -269,6 +445,28 @@ export class ProjectileManager {
     switch (opts.style) {
       case 'frostLances':
         this.fireFrostLanceVolley(
+          opts.originX,
+          opts.originZ,
+          opts.targetX,
+          opts.targetZ,
+          opts.count,
+          opts.pierceCount,
+          opts.evolved,
+        );
+        return;
+      case 'ricochetChakrams':
+        this.fireRicochetChakramVolley(
+          opts.originX,
+          opts.originZ,
+          opts.targetX,
+          opts.targetZ,
+          opts.count,
+          opts.pierceCount,
+          opts.evolved,
+        );
+        return;
+      case 'chainLightning':
+        this.fireChainLightningVolley(
           opts.originX,
           opts.originZ,
           opts.targetX,
@@ -380,6 +578,9 @@ export class ProjectileManager {
         splashRadius: 0,
         appliesChill: false,
         shatterOnKill: false,
+        ricochetLeft: 0,
+        appliesVenom: false,
+        chainLightningCount: 0,
       });
     }
   }
@@ -432,6 +633,9 @@ export class ProjectileManager {
         splashRadius: 0,
         appliesChill: true,
         shatterOnKill: false,
+        ricochetLeft: 0,
+        appliesVenom: false,
+        chainLightningCount: 0,
       });
     }
   }
@@ -516,6 +720,9 @@ export class ProjectileManager {
         splashRadius: 0,
         appliesChill: true,
         shatterOnKill: true,
+        ricochetLeft: 0,
+        appliesVenom: false,
+        chainLightningCount: 0,
       });
     }
   }
@@ -661,7 +868,328 @@ export class ProjectileManager {
       splashRadius: evolved ? 3.2 : 2.5,
       appliesChill: false,
       shatterOnKill: false,
+      ricochetLeft: 0,
+      appliesVenom: false,
+      chainLightningCount: 0,
     });
+  }
+
+  /**
+   * Fires glowing emerald-gold spinning Thorn Chakrams (Rainforest).
+   * Swarm Tempest evolution adds +2 chakrams in a wider fan and doubles base bounces.
+   */
+  private fireRicochetChakramVolley(
+    originX: number,
+    originZ: number,
+    targetX: number,
+    targetZ: number,
+    count: number,
+    pierceCount: number,
+    evolved: boolean,
+  ): void {
+    const baseAngle = Math.atan2(targetZ - originZ, targetX - originX);
+    const totalCount = evolved ? count + 2 : count;
+    const spreadStep = evolved ? 0.21 : 0.145;
+    const speed = evolved ? 25 : 22;
+    const ricochetLeft = (evolved ? 4 : 2) + pierceCount;
+
+    for (let i = 0; i < totalCount; i++) {
+      const offset = (i - (totalCount - 1) / 2) * spreadStep;
+      const angle = baseAngle + offset;
+      const vx = Math.cos(angle) * speed;
+      const vz = Math.sin(angle) * speed;
+
+      const group = new THREE.Group();
+      const spinGroup = new THREE.Group();
+
+      const outerRing = new THREE.Mesh(
+        this.chakramRingGeo,
+        this.chakramBladeMat,
+      );
+      outerRing.rotation.x = Math.PI / 2;
+      spinGroup.add(outerRing);
+
+      const innerRing = new THREE.Mesh(
+        this.chakramInnerRingGeo,
+        this.chakramGoldMat,
+      );
+      innerRing.rotation.x = Math.PI / 2;
+      spinGroup.add(innerRing);
+
+      for (let t = 0; t < 4; t++) {
+        const thornAngle = (t / 4) * Math.PI * 2;
+        const thorn = new THREE.Mesh(
+          this.chakramThornGeo,
+          t % 2 === 0 ? this.chakramGoldMat : this.chakramBladeMat,
+        );
+        thorn.position.set(
+          Math.cos(thornAngle) * 0.4,
+          0,
+          Math.sin(thornAngle) * 0.4,
+        );
+        thorn.rotation.set(0, -thornAngle + 0.28, -Math.PI / 2);
+        spinGroup.add(thorn);
+      }
+
+      const venomCore = new THREE.Mesh(
+        this.chakramCoreGeo,
+        evolved ? this.chakramEvolvedCoreMat : this.chakramVenomCoreMat,
+      );
+      spinGroup.add(venomCore);
+
+      if (evolved) {
+        spinGroup.scale.setScalar(1.16);
+      }
+      group.add(spinGroup);
+
+      const trail = new THREE.Mesh(
+        this.chakramTrailGeo,
+        evolved ? this.chakramEvolvedTrailMat : this.chakramTrailMat,
+      );
+      trail.rotation.x = -Math.PI / 2;
+      trail.position.z = -0.86;
+      if (evolved) {
+        trail.scale.set(1.25, 1.3, 1.25);
+      }
+      group.add(trail);
+
+      const glow = new THREE.Sprite(
+        evolved ? this.chakramEvolvedGlowMat : this.chakramGlowMat,
+      );
+      const glowScale = evolved ? 1.55 : 1.22;
+      glow.scale.set(glowScale, glowScale, 1);
+      group.add(glow);
+
+      group.position.set(originX, 0.98, originZ);
+      group.rotation.y = Math.atan2(vx, vz);
+      this.scene.add(group);
+
+      this.projectiles.push({
+        group,
+        x: originX,
+        z: originZ,
+        vx,
+        vz,
+        radius: evolved ? 0.36 : 0.31,
+        damage: 1,
+        life: 2.1,
+        pierceLeft: 0,
+        hitEnemyIds: new Set<number>(),
+        style: 'ricochetChakrams',
+        splashRadius: 0,
+        appliesChill: false,
+        shatterOnKill: false,
+        ricochetLeft,
+        appliesVenom: true,
+        chainLightningCount: 0,
+        spinMesh: spinGroup,
+      });
+    }
+  }
+
+  /**
+   * Fires blazing sky-gold Storm Spears (Alpine Valley) that arc Chain Lightning across foes.
+   * Tempest Arc evolution adds +1 extra spear and triples base lightning jumps.
+   */
+  private fireChainLightningVolley(
+    originX: number,
+    originZ: number,
+    targetX: number,
+    targetZ: number,
+    count: number,
+    pierceCount: number,
+    evolved: boolean,
+  ): void {
+    const baseAngle = Math.atan2(targetZ - originZ, targetX - originX);
+    const totalCount = evolved ? count + 1 : count;
+    const spreadStep = evolved ? 0.14 : 0.12;
+    const speed = evolved ? 29 : 26;
+    const chainLightningCount =
+      (evolved ? 3 : 1) + Math.floor(pierceCount / 2);
+
+    for (let i = 0; i < totalCount; i++) {
+      const offset = (i - (totalCount - 1) / 2) * spreadStep;
+      const angle = baseAngle + offset;
+      const vx = Math.cos(angle) * speed;
+      const vz = Math.sin(angle) * speed;
+
+      const group = new THREE.Group();
+
+      const shaft = new THREE.Mesh(this.stormShaftGeo, this.stormCoreMat);
+      shaft.rotation.x = Math.PI / 2;
+      if (evolved) {
+        shaft.scale.set(1.2, 1.1, 1.2);
+      }
+      group.add(shaft);
+
+      const tip = new THREE.Mesh(this.stormTipGeo, this.stormGoldMat);
+      tip.rotation.x = Math.PI / 2;
+      tip.position.z = 0.65;
+      if (evolved) {
+        tip.scale.setScalar(1.22);
+      }
+      group.add(tip);
+
+      const collar = new THREE.Mesh(this.stormCollarGeo, this.stormGoldMat);
+      collar.position.z = 0.16;
+      if (evolved) {
+        collar.scale.setScalar(1.22);
+      }
+      group.add(collar);
+
+      const fin = new THREE.Mesh(this.stormFinGeo, this.stormCoreMat);
+      fin.position.z = -0.34;
+      fin.scale.set(evolved ? 1.85 : 1.5, 0.45, 1.1);
+      group.add(fin);
+
+      const trail = new THREE.Mesh(
+        this.stormTrailGeo,
+        evolved ? this.stormEvolvedTrailMat : this.stormTrailMat,
+      );
+      trail.rotation.x = -Math.PI / 2;
+      trail.position.z = -1.1;
+      if (evolved) {
+        trail.scale.set(1.36, 1.35, 1.36);
+      }
+      group.add(trail);
+
+      const glow = new THREE.Sprite(
+        evolved ? this.stormEvolvedGlowMat : this.stormGlowMat,
+      );
+      glow.position.z = 0.28;
+      const glowScale = evolved ? 1.62 : 1.22;
+      glow.scale.set(glowScale, glowScale, 1);
+      group.add(glow);
+
+      group.position.set(originX, 1.0, originZ);
+      group.rotation.y = Math.atan2(vx, vz);
+      this.scene.add(group);
+
+      this.projectiles.push({
+        group,
+        x: originX,
+        z: originZ,
+        vx,
+        vz,
+        radius: evolved ? 0.32 : 0.27,
+        damage: 1,
+        life: 1.55,
+        pierceLeft: pierceCount,
+        hitEnemyIds: new Set<number>(),
+        style: 'chainLightning',
+        splashRadius: 0,
+        appliesChill: false,
+        shatterOnKill: false,
+        ricochetLeft: 0,
+        appliesVenom: false,
+        chainLightningCount,
+      });
+    }
+  }
+
+  /**
+   * Cleanly retargets a ricocheting projectile's velocity & heading toward (targetX, targetZ),
+   * preserving its current flight speed and refreshing remaining lifetime.
+   */
+  public redirectProjectile(
+    p: Projectile,
+    targetX: number,
+    targetZ: number,
+  ): void {
+    const dx = targetX - p.x;
+    const dz = targetZ - p.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.0001) return;
+
+    const speed = Math.hypot(p.vx, p.vz) || 22;
+    p.vx = (dx / dist) * speed;
+    p.vz = (dz / dist) * speed;
+    p.group.rotation.y = Math.atan2(p.vx, p.vz);
+    p.life = Math.max(p.life, 0.9);
+  }
+
+  /**
+   * Spawns a jagged glowing sky-cyan & gold 3D electric bolt between two world points
+   * at y = 1.0 that fades out over 0.18s and disposes cleanly on completion or reset.
+   */
+  public spawnLightningArc(
+    x1: number,
+    z1: number,
+    x2: number,
+    z2: number,
+  ): void {
+    const primaryPoints = this.buildLightningPoints(x1, z1, x2, z2, 1.0);
+    const geometry = new THREE.BufferGeometry().setFromPoints(primaryPoints);
+    const material = new THREE.LineBasicMaterial({
+      color: 0x7ae2ff,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const line = new THREE.Line(geometry, material);
+    this.scene.add(line);
+
+    const secondaryPoints = this.buildLightningPoints(x1, z1, x2, z2, 0.58);
+    const secondaryGeometry = new THREE.BufferGeometry().setFromPoints(
+      secondaryPoints,
+    );
+    const secondaryMaterial = new THREE.LineBasicMaterial({
+      color: 0xffe680,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const secondaryLine = new THREE.Line(secondaryGeometry, secondaryMaterial);
+    this.scene.add(secondaryLine);
+
+    this.lightningArcs.push({
+      line,
+      geometry,
+      material,
+      secondaryLine,
+      secondaryGeometry,
+      secondaryMaterial,
+      life: LIGHTNING_ARC_DURATION,
+      maxLife: LIGHTNING_ARC_DURATION,
+    });
+  }
+
+  private buildLightningPoints(
+    x1: number,
+    z1: number,
+    x2: number,
+    z2: number,
+    jitterScale: number,
+  ): THREE.Vector3[] {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dz) || 1;
+    const perpX = -dz / len;
+    const perpZ = dx / len;
+    const maxJitter =
+      Math.min(0.85, Math.max(0.22, len * 0.14)) * jitterScale;
+
+    const points: THREE.Vector3[] = [];
+    for (let i = 0; i < LIGHTNING_ARC_VERTICES; i++) {
+      const t = i / (LIGHTNING_ARC_VERTICES - 1);
+      if (i === 0 || i === LIGHTNING_ARC_VERTICES - 1) {
+        points.push(new THREE.Vector3(x1 + dx * t, 1.0, z1 + dz * t));
+      } else {
+        const sign = i % 2 === 0 ? 1 : -1;
+        const offset = sign * (0.45 + Math.random() * 0.55) * maxJitter;
+        const yOffset = (Math.random() - 0.5) * 0.18 * jitterScale;
+        points.push(
+          new THREE.Vector3(
+            x1 + dx * t + perpX * offset,
+            1.0 + yOffset,
+            z1 + dz * t + perpZ * offset,
+          ),
+        );
+      }
+    }
+    return points;
   }
 
   public removeAt(index: number): void {
@@ -681,11 +1209,33 @@ export class ProjectileManager {
       p.group.position.x = p.x;
       p.group.position.z = p.z;
 
+      if (p.spinMesh) {
+        p.spinMesh.rotation.y += dt * CHAKRAM_SPIN_SPEED;
+      }
+
       const blocked = intersectsArenaStatics(p.x, p.z, p.radius);
 
       if (blocked || p.life <= 0 || p.x * p.x + p.z * p.z > maxDistSq) {
         this.removeAt(i);
       }
+    }
+
+    for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
+      const arc = this.lightningArcs[i];
+      arc.life -= dt;
+      if (arc.life <= 0) {
+        this.scene.remove(arc.line);
+        this.scene.remove(arc.secondaryLine);
+        arc.geometry.dispose();
+        arc.material.dispose();
+        arc.secondaryGeometry.dispose();
+        arc.secondaryMaterial.dispose();
+        this.lightningArcs.splice(i, 1);
+        continue;
+      }
+      const alpha = arc.life / arc.maxLife;
+      arc.material.opacity = alpha * 0.96;
+      arc.secondaryMaterial.opacity = alpha * 0.88;
     }
   }
 }

@@ -6,8 +6,10 @@ import {
 } from './charTextures';
 import { ARENA_RADIUS, PALETTE } from './constants';
 import {
+  createAlpineTerrainMaterial,
   createDesertTerrainMaterial,
   createOceanWaterMaterial,
+  createRainforestTerrainMaterial,
   createTundraTerrainMaterial,
 } from './terrainShader';
 import {
@@ -93,9 +95,13 @@ export function buildBiomeWorld(
     case 'waterworld':
       buildWaterworldBiome(config, ctx);
       break;
-    // Phase 2 & 3 hooks: rainforest, alpine, volcanic
     case 'rainforest':
+      buildRainforestBiome(config, ctx);
+      break;
     case 'alpine':
+      buildAlpineBiome(config, ctx);
+      break;
+    // Phase 3 hook: volcanic
     case 'volcanic':
     default:
       buildDesertBiome(config, ctx);
@@ -564,6 +570,622 @@ function createAuroraCurtainMaterial(phaseOffset: number): THREE.ShaderMaterial 
       }
     `,
   });
+}
+
+/**
+ * Generates weathered mossy jungle temple stone flagstones & bump maps for Dense Rainforest.
+ */
+function createMossyTempleFloorTextures(): MaterialTexturePair {
+  const size = 512;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const ctx = colorCanvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d')!;
+
+  // Rich emerald-moss overgrown mortar seams
+  ctx.fillStyle = '#2d5c40';
+  ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#363636';
+  bCtx.fillRect(0, 0, size, size);
+
+  const rows = 8;
+  const rowH = size / rows;
+  const palette = ['#7b8a72', '#6f7e69', '#87967a', '#687964', '#7e8c70'];
+
+  let seed = 3109;
+  const rand = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  for (let row = 0; row < rows; row++) {
+    const cols = 4;
+    const colW = size / cols;
+    const offset = (row % 2) * (colW * 0.5);
+    for (let col = -1; col <= cols; col++) {
+      const x = col * colW + offset;
+      const y = row * rowH;
+      const pad = 5;
+
+      ctx.fillStyle = palette[Math.floor(rand() * palette.length)];
+      ctx.fillRect(x + pad, y + pad, colW - pad * 2, rowH - pad * 2);
+
+      // Sun-dappled warm limestone top bevel
+      ctx.fillStyle = 'rgba(218, 232, 184, 0.28)';
+      ctx.fillRect(x + pad, y + pad, colW - pad * 2, 4);
+
+      // Humid jungle shadow edge
+      ctx.fillStyle = 'rgba(28, 56, 38, 0.28)';
+      ctx.fillRect(x + pad, y + rowH - pad - 4, colW - pad * 2, 4);
+
+      // Creeping emerald moss tufts invading slab corners
+      if (rand() > 0.34) {
+        const mx = x + pad + rand() * (colW - pad * 2);
+        const my = y + pad + rand() * (rowH - pad * 2);
+        const mr = 8 + rand() * 14;
+        const mGrad = ctx.createRadialGradient(mx, my, 2, mx, my, mr);
+        mGrad.addColorStop(0, 'rgba(58, 128, 72, 0.58)');
+        mGrad.addColorStop(1, 'rgba(58, 128, 72, 0)');
+        ctx.fillStyle = mGrad;
+        ctx.beginPath();
+        ctx.arc(mx, my, mr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const bVal = 178 + Math.floor(rand() * 48);
+      bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      bCtx.fillRect(x + pad, y + pad, colW - pad * 2, rowH - pad * 2);
+    }
+  }
+
+  // Hairline root cracks across weathered temple stones
+  ctx.strokeStyle = 'rgba(34, 68, 44, 0.42)';
+  ctx.lineWidth = 1.6;
+  bCtx.strokeStyle = '#4c4c4c';
+  bCtx.lineWidth = 1.6;
+  for (let i = 0; i < 18; i++) {
+    let fx = rand() * size;
+    let fy = rand() * size;
+    ctx.beginPath();
+    bCtx.beginPath();
+    ctx.moveTo(fx, fy);
+    bCtx.moveTo(fx, fy);
+    for (let seg = 0; seg < 4; seg++) {
+      fx += (rand() - 0.5) * 48;
+      fy += (rand() - 0.5) * 48;
+      ctx.lineTo(fx, fy);
+      bCtx.lineTo(fx, fy);
+    }
+    ctx.stroke();
+    bCtx.stroke();
+  }
+
+  // Fine mossy lichen & weathered stone speckles
+  for (let i = 0; i < 2800; i++) {
+    const gx = rand() * size;
+    const gy = rand() * size;
+    const r = rand();
+    ctx.fillStyle =
+      r > 0.62
+        ? 'rgba(220, 232, 174, 0.16)'
+        : r > 0.28
+          ? 'rgba(42, 92, 54, 0.18)'
+          : 'rgba(28, 44, 34, 0.14)';
+    ctx.fillRect(gx, gy, 2, 2);
+  }
+
+  const map = new THREE.CanvasTexture(colorCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(9, 9);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.needsUpdate = true;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(9, 9);
+  bumpMap.needsUpdate = true;
+
+  return { map, bumpMap };
+}
+
+/**
+ * Generates a drooping translucent emerald jungle vine curtain texture for overgrown temple archways.
+ */
+function createVineCurtainTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  // Dense lush emerald moss valance clinging at the top
+  const topGrad = ctx.createLinearGradient(0, 0, 0, 56);
+  topGrad.addColorStop(0, '#1e5c3c');
+  topGrad.addColorStop(0.6, '#2f8252');
+  topGrad.addColorStop(1, 'rgba(47, 130, 82, 0)');
+  ctx.fillStyle = topGrad;
+  ctx.fillRect(0, 0, w, 52);
+
+  let seed = 7711;
+  const rand = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // 7 drooping vine strands of varied organic length
+  const strandCount = 7;
+  for (let s = 0; s < strandCount; s++) {
+    const baseX = 12 + (s / (strandCount - 1)) * (w - 24);
+    const len = h * (0.58 + (s % 3) * 0.13 + rand() * 0.12);
+
+    ctx.strokeStyle = s % 2 === 0 ? '#1f5e3b' : '#2d7a4c';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(baseX, 0);
+    for (let y = 10; y <= len; y += 16) {
+      const sway = Math.sin(y * 0.055 + s * 1.4) * 5.5;
+      ctx.lineTo(baseX + sway, y);
+    }
+    ctx.stroke();
+
+    // Paired emerald & sunlit chartreuse leaves clinging down each vine
+    for (let y = 14; y <= len - 8; y += 15) {
+      const sway = Math.sin(y * 0.055 + s * 1.4) * 5.5;
+      const side = ((Math.floor(y / 15) + s) % 2 === 0 ? 1 : -1);
+      const lx = baseX + sway + side * 6;
+      const leafSize = 6.5 + rand() * 4.5;
+
+      ctx.save();
+      ctx.translate(lx, y);
+      ctx.rotate(side * (0.55 + rand() * 0.35));
+      ctx.fillStyle =
+        rand() > 0.42 ? '#3fa664' : rand() > 0.45 ? '#66c96e' : '#267549';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, leafSize, leafSize * 0.48, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Occasional tiny luminous golden-emerald jungle blossom
+      if (rand() > 0.84) {
+        ctx.fillStyle = '#ffe588';
+        ctx.beginPath();
+        ctx.arc(lx, y, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates a vertically seamless animated jungle waterfall texture with turquoise & white foam cascades.
+ */
+function createWaterfallTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const bg = ctx.createLinearGradient(0, 0, w, 0);
+  bg.addColorStop(0, 'rgba(72, 212, 198, 0.15)');
+  bg.addColorStop(0.18, 'rgba(92, 232, 214, 0.78)');
+  bg.addColorStop(0.5, 'rgba(196, 252, 248, 0.92)');
+  bg.addColorStop(0.82, 'rgba(92, 232, 214, 0.78)');
+  bg.addColorStop(1, 'rgba(72, 212, 198, 0.15)');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  let seed = 5521;
+  const rand = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // Vertical frothy cascade streaks wrapped cleanly across top/bottom edges
+  for (let i = 0; i < 42; i++) {
+    const sx = 12 + rand() * (w - 24);
+    const sy = rand() * h;
+    const sw = 2 + rand() * 6;
+    const sh = 28 + rand() * 68;
+    const isFoam = rand() > 0.35;
+    ctx.fillStyle = isFoam
+      ? `rgba(238, 255, 255, ${0.35 + rand() * 0.45})`
+      : `rgba(54, 196, 184, ${0.28 + rand() * 0.35})`;
+    ctx.fillRect(sx, sy, sw, sh);
+    if (sy + sh > h) {
+      ctx.fillRect(sx, sy - h, sw, sh);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates an additive translucent diagonal Golden Canopy Sunbeam shaft ShaderMaterial.
+ */
+function createCanopySunbeamMaterial(phaseOffset: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0.0 },
+      uPhase: { value: phaseOffset },
+      uColorTop: { value: new THREE.Color(0xfff4be) },
+      uColorBottom: { value: new THREE.Color(0x9ff2a4) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uPhase;
+      uniform vec3 uColorTop;
+      uniform vec3 uColorBottom;
+
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+
+      void main() {
+        // Soft cylindrical edge falloff so sunbeam shafts feel volumetric and silky
+        float edgeFade = pow(max(abs(dot(normalize(vNormalView), normalize(vViewDir))), 0.0001), 1.65);
+        float vertFade = smoothstep(0.0, 0.24, vUv.y) * (1.0 - smoothstep(0.68, 1.0, vUv.y));
+        float streak =
+          0.62 +
+          0.38 * sin(vUv.x * 18.84955 + uPhase + sin(uTime * 0.45 + vUv.y * 4.0) * 0.6);
+        float shimmer = 0.80 + 0.20 * sin(uTime * 0.95 + uPhase * 1.7 - vUv.y * 5.0);
+
+        vec3 col = mix(uColorBottom, uColorTop, smoothstep(0.05, 0.88, vUv.y));
+        float alpha = edgeFade * vertFade * streak * shimmer * 0.20;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+/**
+ * Generates crisp sunlit alpine mountain-granite flagstone textures for Alpine Valley.
+ */
+function createAlpineGraniteFlagstoneTextures(): MaterialTexturePair {
+  const size = 512;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const ctx = colorCanvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d')!;
+
+  // Crisp cool mountain-slate grout joints
+  ctx.fillStyle = '#7e90a4';
+  ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#3c3c3c';
+  bCtx.fillRect(0, 0, size, size);
+
+  const rows = 8;
+  const rowH = size / rows;
+  const palette = ['#d8e0e6', '#cfd9e2', '#e2e6e8', '#c6d2dd', '#dae2e4'];
+
+  let seed = 4813;
+  const rand = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  for (let row = 0; row < rows; row++) {
+    const cols = 4;
+    const colW = size / cols;
+    const offset = (row % 2) * (colW * 0.5);
+    for (let col = -1; col <= cols; col++) {
+      const x = col * colW + offset;
+      const y = row * rowH;
+      const pad = 4;
+
+      ctx.fillStyle = palette[Math.floor(rand() * palette.length)];
+      ctx.fillRect(x + pad, y + pad, colW - pad * 2, rowH - pad * 2);
+
+      // Crisp golden-dawn sunlit top bevel
+      ctx.fillStyle = 'rgba(255, 250, 232, 0.44)';
+      ctx.fillRect(x + pad, y + pad, colW - pad * 2, 4);
+
+      // Cool alpine shadow seam
+      ctx.fillStyle = 'rgba(72, 94, 122, 0.2)';
+      ctx.fillRect(x + pad, y + rowH - pad - 3, colW - pad * 2, 3);
+
+      const bVal = 182 + Math.floor(rand() * 48);
+      bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      bCtx.fillRect(x + pad, y + pad, colW - pad * 2, rowH - pad * 2);
+    }
+  }
+
+  // Fine crystalline alpine granite mica flecks (warm gold, ivory quartz & slate)
+  for (let i = 0; i < 3200; i++) {
+    const gx = rand() * size;
+    const gy = rand() * size;
+    const pick = rand();
+    ctx.fillStyle =
+      pick > 0.65
+        ? 'rgba(255, 248, 224, 0.28)'
+        : pick > 0.3
+          ? 'rgba(92, 108, 128, 0.16)'
+          : 'rgba(232, 198, 122, 0.18)';
+    ctx.fillRect(gx, gy, 2, 2);
+
+    bCtx.fillStyle =
+      pick > 0.5 ? 'rgba(238, 238, 238, 0.16)' : 'rgba(84, 84, 84, 0.16)';
+    bCtx.fillRect(gx, gy, 2, 2);
+  }
+
+  const map = new THREE.CanvasTexture(colorCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(9, 9);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.needsUpdate = true;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(9, 9);
+  bumpMap.needsUpdate = true;
+
+  return { map, bumpMap };
+}
+
+/**
+ * Generates a fluttering sky-blue & burnished gold mountain summit pennant texture for Alpine Valley.
+ */
+function createAlpinePennantTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#1f5a96');
+  grad.addColorStop(0.55, '#3b8ad4');
+  grad.addColorStop(1, '#1a477a');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Burnished gold mountain border trim
+  ctx.fillStyle = '#f5cf70';
+  ctx.fillRect(10, 0, 5, h);
+  ctx.fillRect(w - 15, 0, 5, h);
+  ctx.fillRect(10, 14, w - 20, 6);
+  ctx.fillRect(10, h - 38, w - 20, 5);
+
+  // Stylized golden summit wind-compass star
+  ctx.save();
+  ctx.translate(w / 2, h * 0.42);
+  ctx.strokeStyle = '#ffebb0';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 24, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffe38e';
+  for (let i = 0; i < 4; i++) {
+    ctx.rotate(Math.PI / 2);
+    ctx.beginPath();
+    ctx.moveTo(0, -36);
+    ctx.lineTo(8, -8);
+    ctx.lineTo(0, 0);
+    ctx.lineTo(-8, -8);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Crisp swallowtail wind-pennant cut
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath();
+  ctx.moveTo(w * 0.16, h);
+  ctx.lineTo(w * 0.5, h - 36);
+  ctx.lineTo(w * 0.84, h);
+  ctx.closePath();
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+interface BanyanTreeAssets {
+  trunkGeo: THREE.CylinderGeometry;
+  rootGeo: THREE.ConeGeometry;
+  limbGeo: THREE.CylinderGeometry;
+  canopyGeo: THREE.DodecahedronGeometry;
+  vineGeo: THREE.CylinderGeometry;
+  barkMat: THREE.MeshStandardMaterial;
+  canopyDeepMat: THREE.MeshStandardMaterial;
+  canopyBrightMat: THREE.MeshStandardMaterial;
+  vineMat: THREE.MeshStandardMaterial;
+}
+
+/**
+ * Creates a towering spreading Giant Banyan Tree whose trunk & buttress roots
+ * remain cleanly inside the 0.85u base collider radius while its canopy spreads overhead.
+ */
+function createBanyanTree(
+  height: number,
+  lean: number,
+  assets: BanyanTreeAssets,
+  ctx: BiomeBuildContext,
+  trackSway = true,
+): THREE.Group {
+  const tree = new THREE.Group();
+  const hScale = height / 6.0;
+
+  // Gnarled central trunk (base radius 0.54 <= 0.85 collider)
+  const trunk = new THREE.Mesh(assets.trunkGeo, assets.barkMat);
+  trunk.scale.set(0.95, hScale, 0.95);
+  trunk.position.y = height * 0.36;
+  trunk.rotation.z = lean * 0.5;
+  trunk.castShadow = true;
+  trunk.receiveShadow = true;
+  tree.add(trunk);
+
+  // 4 buttress roots flared cleanly inside radius 0.78
+  for (let r = 0; r < 4; r++) {
+    const a = (r / 4) * Math.PI * 2 + 0.35;
+    const root = new THREE.Mesh(assets.rootGeo, assets.barkMat);
+    root.position.set(Math.cos(a) * 0.44, 0.85 * hScale, Math.sin(a) * 0.44);
+    root.rotation.set(Math.sin(a) * 0.32, a, -Math.cos(a) * 0.32);
+    root.scale.set(0.85, hScale, 0.85);
+    root.castShadow = true;
+    tree.add(root);
+  }
+
+  // Wide-spreading elevated canopy crown group (sways gently in breeze)
+  const crown = new THREE.Group();
+  crown.position.set(-Math.sin(lean * 0.5) * height * 0.35, height * 0.68, 0);
+
+  // 4 gnarled upper boughs extending outward overhead
+  for (let b = 0; b < 4; b++) {
+    const a = (b / 4) * Math.PI * 2 + lean * 2.0;
+    const limb = new THREE.Mesh(assets.limbGeo, assets.barkMat);
+    limb.position.set(Math.cos(a) * 0.95 * hScale, 0.45 * hScale, Math.sin(a) * 0.95 * hScale);
+    limb.rotation.set(Math.sin(a) * 0.78, 0, -Math.cos(a) * 0.78);
+    limb.scale.set(hScale, hScale, hScale);
+    limb.castShadow = true;
+    crown.add(limb);
+
+    // Lush layered banyan foliage lobes perched atop each spreading bough
+    const lobe = new THREE.Mesh(
+      assets.canopyGeo,
+      b % 2 === 0 ? assets.canopyDeepMat : assets.canopyBrightMat,
+    );
+    lobe.position.set(
+      Math.cos(a) * 1.65 * hScale,
+      1.15 * hScale + (b % 2) * 0.25,
+      Math.sin(a) * 1.65 * hScale,
+    );
+    lobe.scale.set(1.55 * hScale, 0.82 * hScale, 1.48 * hScale);
+    lobe.rotation.y = a;
+    lobe.castShadow = true;
+    crown.add(lobe);
+
+    // Drooping aerial banyan vine roots hanging safely above head height
+    const aerialVine = new THREE.Mesh(assets.vineGeo, assets.vineMat);
+    aerialVine.position.set(
+      Math.cos(a + 0.32) * 1.55 * hScale,
+      -0.05 * hScale,
+      Math.sin(a + 0.32) * 1.55 * hScale,
+    );
+    aerialVine.scale.set(1, 0.85 * hScale, 1);
+    crown.add(aerialVine);
+  }
+
+  // Broad central sunlit canopy dome
+  const centerDome = new THREE.Mesh(assets.canopyGeo, assets.canopyBrightMat);
+  centerDome.position.set(0, 1.72 * hScale, 0);
+  centerDome.scale.set(2.1 * hScale, 0.95 * hScale, 2.0 * hScale);
+  centerDome.castShadow = true;
+  crown.add(centerDome);
+
+  tree.add(crown);
+  if (trackSway) {
+    ctx.swayProps.push(crown);
+  }
+  return tree;
+}
+
+interface AlpinePineAssets {
+  trunkGeo: THREE.CylinderGeometry;
+  boughGeo: THREE.ConeGeometry;
+  snowGeo: THREE.ConeGeometry;
+  trunkMat: THREE.MeshStandardMaterial;
+  needleMat: THREE.MeshStandardMaterial;
+  snowMat: THREE.MeshStandardMaterial;
+}
+
+/**
+ * Creates a tall tapered snow-dusted Alpine Pine whose trunk fits cleanly inside 0.72u colliders.
+ */
+function createAlpinePine(
+  height: number,
+  lean: number,
+  assets: AlpinePineAssets,
+  ctx: BiomeBuildContext,
+  trackSway = true,
+): THREE.Group {
+  const pine = new THREE.Group();
+  const hScale = height / 5.4;
+
+  const trunk = new THREE.Mesh(assets.trunkGeo, assets.trunkMat);
+  trunk.scale.set(hScale, hScale, hScale);
+  trunk.position.y = height * 0.22;
+  trunk.castShadow = true;
+  trunk.receiveShadow = true;
+  pine.add(trunk);
+
+  const foliage = new THREE.Group();
+  foliage.position.y = height * 0.24;
+  foliage.rotation.z = lean * 0.55;
+
+  for (let tier = 0; tier < 5; tier++) {
+    const tFrac = tier / 4;
+    const tierR = (1.42 - tFrac * 0.92) * hScale;
+    const tierH = (1.62 - tFrac * 0.42) * hScale;
+    const tierY = tier * (height * 0.148) + tierH * 0.36;
+
+    const bough = new THREE.Mesh(assets.boughGeo, assets.needleMat);
+    bough.scale.set(tierR, tierH, tierR);
+    bough.position.y = tierY;
+    bough.rotation.y = tier * 0.65;
+    bough.castShadow = true;
+    foliage.add(bough);
+
+    const snowCap = new THREE.Mesh(assets.snowGeo, assets.snowMat);
+    snowCap.scale.set(tierR * 0.84, tierH * 0.56, tierR * 0.84);
+    snowCap.position.y = tierY + tierH * 0.24;
+    snowCap.rotation.y = tier * 0.65;
+    foliage.add(snowCap);
+  }
+
+  pine.add(foliage);
+  if (trackSway) {
+    ctx.swayProps.push(foliage);
+  }
+  return pine;
 }
 
 // ============================================================================
@@ -3586,3 +4208,2514 @@ function buildWaterworldBiome(config: BiomeConfig, ctx: BiomeBuildContext): void
     pos.needsUpdate = true;
   });
 }
+
+// ============================================================================
+// BIOME 4: DENSE RAINFOREST (Overgrown Emerald Canopy Temple & Waterfalls)
+// ============================================================================
+
+function buildRainforestBiome(
+  config: BiomeConfig,
+  ctx: BiomeBuildContext,
+): void {
+  const { layout, atmosphere } = config;
+  const floorTex = createMossyTempleFloorTextures();
+  const stoneTex = createWeatheredStoneTextures();
+  const vineTex = createVineCurtainTexture();
+  const poolWaterTex = createOasisWaterTexture();
+  const waterfallTex = createWaterfallTexture();
+
+  ctx.track(floorTex.map);
+  ctx.track(floorTex.bumpMap);
+  ctx.track(stoneTex.map);
+  ctx.track(stoneTex.bumpMap);
+  ctx.track(vineTex);
+  ctx.track(poolWaterTex);
+  ctx.track(waterfallTex);
+
+  const mossyStoneMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x768770,
+      map: stoneTex.map,
+      bumpMap: stoneTex.bumpMap,
+      bumpScale: 0.16,
+      roughness: 0.88,
+      metalness: 0.04,
+      flatShading: true,
+    }),
+  );
+  const darkMossStoneMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x4c5e4c,
+      bumpMap: stoneTex.bumpMap,
+      bumpScale: 0.1,
+      roughness: 0.9,
+      metalness: 0.04,
+      flatShading: true,
+    }),
+  );
+  const mossCapMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x3a854b,
+      roughness: 0.84,
+      metalness: 0.02,
+      flatShading: true,
+    }),
+  );
+  const lushMossMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x58a85c,
+      roughness: 0.8,
+      flatShading: true,
+    }),
+  );
+  const jadeFriezeMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x48d99a,
+      emissive: 0x178058,
+      emissiveIntensity: 0.44,
+      roughness: 0.3,
+      metalness: 0.28,
+      flatShading: true,
+    }),
+  );
+  const templeGoldMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0xeac25e,
+      emissive: 0xa6741e,
+      emissiveIntensity: 0.28,
+      roughness: 0.34,
+      metalness: 0.56,
+    }),
+  );
+  const vineCurtainMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      map: vineTex,
+      transparent: true,
+      alphaTest: 0.25,
+      roughness: 0.78,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  // 1. Weathered Mossy Jungle Stone Floor Disc + Inlaid Emerald-Gold Temple Sun-Ring + Mossy Rim
+  const platformGeo = ctx.track(
+    new THREE.CylinderGeometry(ARENA_RADIUS + 0.9, ARENA_RADIUS + 3.0, 2.6, 80),
+  );
+  const platformMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      map: floorTex.map,
+      bumpMap: floorTex.bumpMap,
+      bumpScale: 0.1,
+      roughness: 0.88,
+      metalness: 0.04,
+    }),
+  );
+  const platform = new THREE.Mesh(platformGeo, platformMat);
+  platform.position.y = -1.3;
+  platform.receiveShadow = true;
+  ctx.root.add(platform);
+
+  const rimGeo = ctx.track(
+    new THREE.TorusGeometry(ARENA_RADIUS + 0.55, 0.58, 12, 80),
+  );
+  const rim = new THREE.Mesh(rimGeo, darkMossStoneMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.14;
+  rim.receiveShadow = true;
+  rim.castShadow = true;
+  ctx.root.add(rim);
+
+  // Carved mossy border stones & creeping moss cushions outside playable rim
+  const rimBlockGeo = ctx.track(new THREE.BoxGeometry(2.1, 0.65, 1.05));
+  const rimMossGeo = ctx.track(new THREE.DodecahedronGeometry(0.52, 0));
+  for (let i = 0; i < 36; i++) {
+    const a = (i / 36) * Math.PI * 2;
+    const bx = Math.cos(a) * (ARENA_RADIUS + 1.18);
+    const bz = Math.sin(a) * (ARENA_RADIUS + 1.18);
+    const block = new THREE.Mesh(
+      rimBlockGeo,
+      i % 2 === 0 ? mossyStoneMat : darkMossStoneMat,
+    );
+    block.position.set(bx, 0.22 + (i % 3) * 0.08, bz);
+    block.rotation.y = -a + Math.PI * 0.5;
+    block.receiveShadow = true;
+    ctx.root.add(block);
+
+    if (i % 2 === 0) {
+      const cushion = new THREE.Mesh(
+        rimMossGeo,
+        i % 4 === 0 ? lushMossMat : mossCapMat,
+      );
+      cushion.position.set(bx, 0.56, bz);
+      cushion.scale.set(1.25, 0.44, 0.95);
+      cushion.rotation.y = a;
+      ctx.root.add(cushion);
+    }
+  }
+
+  // Concentric inlaid emerald-moss temple lanes
+  const templeLineMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x56c78c,
+      emissive: 0x1b6644,
+      emissiveIntensity: 0.26,
+      roughness: 0.42,
+      metalness: 0.18,
+      side: THREE.DoubleSide,
+    }),
+  );
+  for (const r of [19.0, 28.2, 37.0, ARENA_RADIUS - 1.0]) {
+    const ringGeo = ctx.track(new THREE.RingGeometry(r - 0.17, r + 0.17, 80));
+    const ring = new THREE.Mesh(ringGeo, templeLineMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.019;
+    ring.receiveShadow = true;
+    ctx.root.add(ring);
+  }
+
+  // Central Inlaid Emerald-Gold Temple Sun-Ring Plaza
+  const plazaGroup = new THREE.Group();
+  const plazaRadius = 8.6;
+  const plazaBaseGeo = ctx.track(new THREE.CircleGeometry(plazaRadius, 48));
+  const plazaBaseMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x566957,
+      roughness: 0.88,
+      metalness: 0.05,
+    }),
+  );
+  const plazaBase = new THREE.Mesh(plazaBaseGeo, plazaBaseMat);
+  plazaBase.rotation.x = -Math.PI / 2;
+  plazaBase.position.y = 0.014;
+  plazaBase.receiveShadow = true;
+  plazaGroup.add(plazaBase);
+
+  const plazaCurbGeo = ctx.track(
+    new THREE.TorusGeometry(plazaRadius, 0.18, 8, 48),
+  );
+  const plazaCurb = new THREE.Mesh(plazaCurbGeo, darkMossStoneMat);
+  plazaCurb.rotation.x = Math.PI / 2;
+  plazaCurb.position.y = 0.05;
+  plazaCurb.receiveShadow = true;
+  plazaGroup.add(plazaCurb);
+
+  const innerSunRingGeo = ctx.track(new THREE.RingGeometry(1.75, 2.22, 36));
+  const innerSunRing = new THREE.Mesh(innerSunRingGeo, templeGoldMat);
+  innerSunRing.rotation.x = -Math.PI / 2;
+  innerSunRing.position.y = 0.026;
+  plazaGroup.add(innerSunRing);
+
+  const midJadeRingGeo = ctx.track(new THREE.RingGeometry(4.3, 4.72, 48));
+  const midJadeRing = new THREE.Mesh(midJadeRingGeo, jadeFriezeMat);
+  midJadeRing.rotation.x = -Math.PI / 2;
+  midJadeRing.position.y = 0.025;
+  plazaGroup.add(midJadeRing);
+
+  const outerSunRingGeo = ctx.track(new THREE.RingGeometry(6.85, 7.25, 48));
+  const outerSunRing = new THREE.Mesh(outerSunRingGeo, templeGoldMat);
+  outerSunRing.rotation.x = -Math.PI / 2;
+  outerSunRing.position.y = 0.026;
+  plazaGroup.add(outerSunRing);
+
+  const sunRayGeo = ctx.track(new THREE.PlaneGeometry(0.24, 15.0));
+  for (let i = 0; i < 8; i++) {
+    const ray = new THREE.Mesh(
+      sunRayGeo,
+      i % 2 === 0 ? templeGoldMat : jadeFriezeMat,
+    );
+    ray.rotation.x = -Math.PI / 2;
+    ray.rotation.z = (i / 8) * Math.PI;
+    ray.position.y = 0.024;
+    plazaGroup.add(ray);
+  }
+
+  const glyphGeo = ctx.track(new THREE.CircleGeometry(0.34, 4));
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const glyph = new THREE.Mesh(
+      glyphGeo,
+      i % 2 === 0 ? jadeFriezeMat : templeGoldMat,
+    );
+    glyph.rotation.x = -Math.PI / 2;
+    glyph.rotation.z = a;
+    glyph.position.set(Math.cos(a) * 7.82, 0.029, Math.sin(a) * 7.82);
+    plazaGroup.add(glyph);
+  }
+  ctx.root.add(plazaGroup);
+
+  // 2. Overgrown Stone Temple Archways Draped in Drooping Emerald Vine Curtains (strictly matching layout.obstacles)
+  const archPlinthGeo = ctx.track(new THREE.BoxGeometry(2.04, 0.58, 2.04));
+  const archColGeo = ctx.track(new THREE.CylinderGeometry(0.78, 0.92, 4.15, 8));
+  const archJadeBandGeo = ctx.track(
+    new THREE.CylinderGeometry(0.87, 0.89, 0.28, 8),
+  );
+  const archCapGeo = ctx.track(new THREE.BoxGeometry(2.0, 0.48, 2.0));
+  const archMossPadGeo = ctx.track(new THREE.DodecahedronGeometry(0.68, 0));
+
+  layout.archways.forEach((arch, idx) => {
+    const group = new THREE.Group();
+    group.position.set(arch.x, 0, arch.z);
+    group.rotation.y = arch.rotationY;
+
+    const halfSpan = arch.span * 0.5;
+    for (const side of [-1, 1]) {
+      const px = side * halfSpan;
+
+      const plinth = new THREE.Mesh(archPlinthGeo, darkMossStoneMat);
+      plinth.position.set(px, 0.29, 0);
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      group.add(plinth);
+
+      const col = new THREE.Mesh(archColGeo, mossyStoneMat);
+      col.position.set(px, 2.58, 0);
+      col.castShadow = true;
+      col.receiveShadow = true;
+      group.add(col);
+
+      const jadeBand = new THREE.Mesh(archJadeBandGeo, jadeFriezeMat);
+      jadeBand.position.set(px, 3.88, 0);
+      group.add(jadeBand);
+
+      const goldBand = new THREE.Mesh(archJadeBandGeo, templeGoldMat);
+      goldBand.scale.set(1.02, 0.55, 1.02);
+      goldBand.position.set(px, 4.18, 0);
+      group.add(goldBand);
+
+      const cap = new THREE.Mesh(archCapGeo, darkMossStoneMat);
+      cap.position.set(px, 4.82, 0);
+      cap.castShadow = true;
+      cap.receiveShadow = true;
+      group.add(cap);
+
+      // Drooping emerald vine curtains fluttering gently beside each temple pillar
+      const vineCurtain = createFlutteringBanner(
+        1.1,
+        2.5,
+        vineCurtainMat,
+        idx * 1.45 + side * 0.75,
+        ctx,
+      );
+      vineCurtain.position.set(side * (halfSpan - 0.96), 3.45, 0.54);
+      group.add(vineCurtain);
+    }
+
+    // Stepped Mayan temple lintel spanning the full archway
+    const lintelGeo = ctx.track(
+      new THREE.BoxGeometry(arch.span + 1.5, 0.86, 1.58),
+    );
+    const lintel = new THREE.Mesh(lintelGeo, mossyStoneMat);
+    lintel.position.set(0, 5.42, 0);
+    lintel.castShadow = true;
+    lintel.receiveShadow = true;
+    group.add(lintel);
+
+    const lintelFriezeGeo = ctx.track(
+      new THREE.BoxGeometry(arch.span + 1.1, 0.22, 1.66),
+    );
+    const lintelFrieze = new THREE.Mesh(lintelFriezeGeo, jadeFriezeMat);
+    lintelFrieze.position.set(0, 5.42, 0);
+    group.add(lintelFrieze);
+
+    const roofCombGeo = ctx.track(
+      new THREE.BoxGeometry(arch.span * 0.62, 0.64, 1.16),
+    );
+    const roofComb = new THREE.Mesh(roofCombGeo, darkMossStoneMat);
+    roofComb.position.set(0, 6.12, 0);
+    roofComb.castShadow = true;
+    group.add(roofComb);
+
+    // Overhead drooping vine valance clinging to the underside of the lintel
+    const centerVine = createFlutteringBanner(
+      arch.span * 0.56,
+      1.15,
+      vineCurtainMat,
+      idx * 2.1 + 0.4,
+      ctx,
+    );
+    centerVine.position.set(0, 4.48, 0.56);
+    group.add(centerVine);
+
+    // Overgrown emerald moss cushions cresting the temple arch
+    for (const mx of [-halfSpan * 0.68, 0, halfSpan * 0.68]) {
+      const mossPad = new THREE.Mesh(
+        archMossPadGeo,
+        mx === 0 ? lushMossMat : mossCapMat,
+      );
+      mossPad.position.set(mx, mx === 0 ? 6.52 : 5.95, 0.12);
+      mossPad.scale.set(1.35, 0.46, 1.05);
+      group.add(mossPad);
+    }
+
+    ctx.root.add(group);
+  });
+
+  // 3. Stepped Mossy Ruin Walls with Jade Frieze (strictly inside layout.walls OBBs)
+  const wallRubbleGeo = ctx.track(new THREE.DodecahedronGeometry(0.32, 0));
+  const wallMossGeo = ctx.track(new THREE.DodecahedronGeometry(0.36, 0));
+  for (const wall of layout.walls) {
+    const group = new THREE.Group();
+    group.position.set(wall.x, 0, wall.z);
+    group.rotation.y = wall.rotationY;
+
+    const w = (wall.halfWidth - 0.16) * 2;
+    const d = (wall.halfDepth - 0.24) * 2;
+
+    const lowerGeo = ctx.track(new THREE.BoxGeometry(w, 1.38, d));
+    const lower = new THREE.Mesh(lowerGeo, mossyStoneMat);
+    lower.position.y = 0.69;
+    lower.castShadow = true;
+    lower.receiveShadow = true;
+    group.add(lower);
+
+    // Glowing carved jade temple frieze band strictly within wall.halfDepth
+    const friezeGeo = ctx.track(new THREE.BoxGeometry(w * 0.96, 0.22, d + 0.08));
+    const frieze = new THREE.Mesh(friezeGeo, jadeFriezeMat);
+    frieze.position.y = 1.06;
+    group.add(frieze);
+
+    // Stepped Mesoamerican mid & upper ruin courses
+    const midTierGeo = ctx.track(new THREE.BoxGeometry(w * 0.68, 0.72, d * 0.86));
+    const midTier = new THREE.Mesh(midTierGeo, darkMossStoneMat);
+    midTier.position.set(-w * 0.06, 1.72, 0);
+    midTier.castShadow = true;
+    midTier.receiveShadow = true;
+    group.add(midTier);
+
+    const upperTierGeo = ctx.track(
+      new THREE.BoxGeometry(w * 0.34, 0.54, d * 0.72),
+    );
+    const upperTier = new THREE.Mesh(upperTierGeo, mossyStoneMat);
+    upperTier.position.set(-w * 0.14, 2.34, 0);
+    upperTier.castShadow = true;
+    group.add(upperTier);
+
+    const goldCrestGeo = ctx.track(
+      new THREE.BoxGeometry(w * 0.32, 0.12, d * 0.76),
+    );
+    const goldCrest = new THREE.Mesh(goldCrestGeo, templeGoldMat);
+    goldCrest.position.set(-w * 0.14, 2.62, 0);
+    group.add(goldCrest);
+
+    // Overgrown moss pads & small weathered stones tucked strictly inside OBB footprint
+    for (const [mx, my] of [
+      [-w * 0.34, 1.46],
+      [w * 0.28, 1.46],
+      [w * 0.12, 2.12],
+    ] as const) {
+      const mPad = new THREE.Mesh(wallMossGeo, lushMossMat);
+      mPad.position.set(mx, my, 0);
+      mPad.scale.set(1.25, 0.44, 0.88);
+      group.add(mPad);
+    }
+
+    const r1 = new THREE.Mesh(wallRubbleGeo, darkMossStoneMat);
+    r1.position.set(w * 0.3, 0.2, d * 0.32);
+    r1.scale.set(0.95, 0.6, 0.68);
+    group.add(r1);
+
+    const r2 = new THREE.Mesh(wallRubbleGeo, mossyStoneMat);
+    r2.position.set(-w * 0.32, 0.18, -d * 0.32);
+    r2.scale.set(0.85, 0.55, 0.68);
+    group.add(r2);
+
+    ctx.root.add(group);
+  }
+
+  // 4. Carved Stone Lotus Braziers Burning Luminous Emerald-Gold Spirit Fire (layout.torches)
+  const standGeo = ctx.track(new THREE.CylinderGeometry(0.36, 0.54, 0.96, 8));
+  const bowlGeo = ctx.track(new THREE.CylinderGeometry(0.6, 0.34, 0.36, 8));
+  const lotusPetalGeo = ctx.track(new THREE.ConeGeometry(0.24, 0.52, 4));
+  const emberGeo = ctx.track(new THREE.CylinderGeometry(0.46, 0.46, 0.12, 8));
+  const outerFlameGeo = ctx.track(new THREE.ConeGeometry(0.34, 1.02, 6));
+  const innerFlameGeo = ctx.track(new THREE.ConeGeometry(0.18, 0.64, 5));
+  const groundPoolGeo = ctx.track(new THREE.CircleGeometry(3.8, 24));
+
+  const spiritEmberMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x4df5a2,
+      emissive: 0x22c87a,
+      emissiveIntensity: 1.15,
+      roughness: 0.36,
+    }),
+  );
+  const outerFlameMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      color: 0x48f59d,
+      transparent: true,
+      opacity: 0.92,
+    }),
+  );
+  const innerFlameMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      color: 0xfff5b8,
+      transparent: true,
+      opacity: 0.96,
+    }),
+  );
+  const spiritHaloMat = ctx.track(
+    new THREE.SpriteMaterial({
+      map: ctx.glowTex,
+      color: 0x7ef5a8,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+
+  layout.torches.forEach((pos, idx) => {
+    const group = new THREE.Group();
+    group.position.set(pos.x, 0, pos.z);
+
+    const stand = new THREE.Mesh(standGeo, darkMossStoneMat);
+    stand.position.y = 0.48;
+    stand.castShadow = true;
+    stand.receiveShadow = true;
+    group.add(stand);
+
+    const bowl = new THREE.Mesh(bowlGeo, mossyStoneMat);
+    bowl.position.y = 1.12;
+    bowl.castShadow = true;
+    group.add(bowl);
+
+    // 6 carved stone lotus petals flaring around the brazier rim (within 0.72 collider)
+    for (let lp = 0; lp < 6; lp++) {
+      const a = (lp / 6) * Math.PI * 2;
+      const petal = new THREE.Mesh(
+        lotusPetalGeo,
+        lp % 2 === 0 ? mossyStoneMat : templeGoldMat,
+      );
+      petal.position.set(Math.cos(a) * 0.46, 1.18, Math.sin(a) * 0.46);
+      petal.rotation.set(Math.sin(a) * 0.62, -a, -Math.cos(a) * 0.62);
+      group.add(petal);
+    }
+
+    const ember = new THREE.Mesh(emberGeo, spiritEmberMat);
+    ember.position.y = 1.28;
+    group.add(ember);
+
+    const outerFlame = new THREE.Mesh(outerFlameGeo, outerFlameMat);
+    outerFlame.position.y = 1.78;
+    group.add(outerFlame);
+
+    const innerFlame = new THREE.Mesh(innerFlameGeo, innerFlameMat);
+    innerFlame.position.y = 1.64;
+    group.add(innerFlame);
+
+    const halo = new THREE.Sprite(spiritHaloMat);
+    halo.position.y = 1.84;
+    halo.scale.set(2.7, 2.7, 1);
+    group.add(halo);
+
+    const groundPoolMat = ctx.track(
+      new THREE.MeshBasicMaterial({
+        map: ctx.glowTex,
+        color: 0x62f2a2,
+        transparent: true,
+        opacity: 0.3,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const groundPool = new THREE.Mesh(groundPoolGeo, groundPoolMat);
+    groundPool.rotation.x = -Math.PI / 2;
+    groundPool.position.y = 0.026;
+    group.add(groundPool);
+
+    ctx.root.add(group);
+    ctx.torchVisuals.push({
+      outerFlame,
+      innerFlame,
+      halo,
+      groundPool,
+      groundPoolMat,
+      phase: idx * 1.42,
+    });
+  });
+
+  // 5. Glowing Turquoise-Emerald Canopy Jungle Pool (layout.hazardZone)
+  const pool = layout.hazardZone;
+  const poolGroup = new THREE.Group();
+  poolGroup.position.set(pool.x, 0, pool.z);
+
+  const poolWaterGeo = ctx.track(
+    new THREE.CircleGeometry(pool.radius - 0.2, 44),
+  );
+  const poolWaterMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      map: poolWaterTex,
+      color: 0x3ef0be,
+      emissive: 0x107d63,
+      emissiveIntensity: 0.46,
+      roughness: 0.14,
+      metalness: 0.22,
+      transparent: true,
+      opacity: 0.92,
+    }),
+  );
+  const poolWaterMesh = new THREE.Mesh(poolWaterGeo, poolWaterMat);
+  poolWaterMesh.rotation.x = -Math.PI / 2;
+  poolWaterMesh.position.y = 0.034;
+  poolWaterMesh.receiveShadow = true;
+  poolGroup.add(poolWaterMesh);
+
+  const poolFoamGeo = ctx.track(
+    new THREE.RingGeometry(pool.radius - 0.54, pool.radius - 0.2, 44),
+  );
+  const poolFoamMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      color: 0xbefce8,
+      transparent: true,
+      opacity: 0.46,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  const poolFoamMesh = new THREE.Mesh(poolFoamGeo, poolFoamMat);
+  poolFoamMesh.rotation.x = -Math.PI / 2;
+  poolFoamMesh.position.y = 0.042;
+  poolGroup.add(poolFoamMesh);
+
+  // Mossy boulders & moss cushions ringing the jungle pool shoreline
+  const poolStoneGeo = ctx.track(new THREE.DodecahedronGeometry(0.5, 1));
+  const poolMossCapGeo = ctx.track(new THREE.DodecahedronGeometry(0.36, 0));
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2 + (i % 2) * 0.09;
+    const rx = Math.cos(a) * (pool.radius - 0.04);
+    const rz = Math.sin(a) * (pool.radius - 0.04);
+    const boulder = new THREE.Mesh(
+      poolStoneGeo,
+      i % 2 === 0 ? darkMossStoneMat : mossyStoneMat,
+    );
+    boulder.position.set(rx, 0.14, rz);
+    boulder.scale.set(
+      0.95 + (i % 3) * 0.26,
+      0.52,
+      0.8 + ((i + 1) % 3) * 0.22,
+    );
+    boulder.rotation.y = a;
+    boulder.receiveShadow = true;
+    poolGroup.add(boulder);
+
+    if (i % 2 === 0) {
+      const mCap = new THREE.Mesh(
+        poolMossCapGeo,
+        i % 4 === 0 ? lushMossMat : mossCapMat,
+      );
+      mCap.position.set(rx, 0.34, rz);
+      mCap.scale.set(1.05, 0.36, 0.92);
+      poolGroup.add(mCap);
+    }
+  }
+
+  // Lush clusters of jungle reeds ringing the mossy bank
+  const reedMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x2f8c56,
+      roughness: 0.78,
+      flatShading: true,
+    }),
+  );
+  const reedGeo = ctx.track(new THREE.CylinderGeometry(0.036, 0.06, 1.35, 5));
+  for (const a of [0.2, 0.65, 1.15, 1.75, 2.35, 3.1, 4.15, 5.2]) {
+    for (let k = -1; k <= 1; k++) {
+      const reed = new THREE.Mesh(reedGeo, reedMat);
+      const r = pool.radius - 0.44 + Math.abs(k) * 0.14;
+      reed.position.set(
+        Math.cos(a + k * 0.065) * r,
+        0.58,
+        Math.sin(a + k * 0.065) * r,
+      );
+      reed.rotation.z = k * 0.18;
+      reed.rotation.x = (k % 2) * 0.12;
+      poolGroup.add(reed);
+    }
+  }
+
+  // Giant notched emerald lily pads & glowing tropical blossoms bobbing on the pool
+  const giantPadGeo = ctx.track(
+    new THREE.CircleGeometry(0.76, 14, 0.24, Math.PI * 1.84),
+  );
+  const giantPadMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x3da85f,
+      roughness: 0.64,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const orchidPetalGeo = ctx.track(new THREE.ConeGeometry(0.24, 0.42, 5));
+  const orchidBloomMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffdf8e,
+      emissive: 0xe69832,
+      emissiveIntensity: 0.72,
+      roughness: 0.32,
+    }),
+  );
+  const orchidMagentaMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0xff7ec6,
+      emissive: 0xb83882,
+      emissiveIntensity: 0.56,
+      roughness: 0.36,
+    }),
+  );
+  const poolBloomHaloMat = ctx.track(
+    new THREE.SpriteMaterial({
+      map: ctx.glowTex,
+      color: 0xffe696,
+      transparent: true,
+      opacity: 0.54,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+
+  const lilyPads: THREE.Group[] = [];
+  for (const [idx, lp] of [
+    { x: -1.8, z: -1.2, s: 1.05, bloom: true },
+    { x: 1.9, z: -0.9, s: 0.92, bloom: true },
+    { x: -0.5, z: 2.1, s: 1.15, bloom: true },
+    { x: 1.2, z: 1.6, s: 0.86, bloom: false },
+    { x: -2.4, z: 1.1, s: 0.88, bloom: false },
+    { x: 0.3, z: -2.2, s: 0.96, bloom: true },
+  ].entries()) {
+    const padGroup = new THREE.Group();
+    padGroup.position.set(lp.x, 0.06, lp.z);
+    padGroup.rotation.y = idx * 1.25;
+
+    const pad = new THREE.Mesh(giantPadGeo, giantPadMat);
+    pad.rotation.x = -Math.PI / 2;
+    pad.scale.setScalar(lp.s);
+    padGroup.add(pad);
+
+    if (lp.bloom) {
+      const bloom = new THREE.Mesh(
+        orchidPetalGeo,
+        idx % 2 === 0 ? orchidBloomMat : orchidMagentaMat,
+      );
+      bloom.position.y = 0.18;
+      padGroup.add(bloom);
+
+      const halo = new THREE.Sprite(poolBloomHaloMat);
+      halo.position.y = 0.3;
+      halo.scale.set(1.4, 1.4, 1);
+      padGroup.add(halo);
+    }
+
+    poolGroup.add(padGroup);
+    lilyPads.push(padGroup);
+  }
+  ctx.root.add(poolGroup);
+
+  // 6. Towering Spreading Giant Banyan Trees at layout.props (swaying gently)
+  const banyanAssets: BanyanTreeAssets = {
+    trunkGeo: ctx.track(new THREE.CylinderGeometry(0.32, 0.54, 4.4, 8)),
+    rootGeo: ctx.track(new THREE.ConeGeometry(0.28, 2.0, 5)),
+    limbGeo: ctx.track(new THREE.CylinderGeometry(0.16, 0.28, 2.3, 6)),
+    canopyGeo: ctx.track(new THREE.DodecahedronGeometry(1.15, 1)),
+    vineGeo: ctx.track(new THREE.CylinderGeometry(0.03, 0.04, 2.2, 4)),
+    barkMat: ctx.track(
+      new THREE.MeshStandardMaterial({
+        color: 0x5c4434,
+        roughness: 0.92,
+        flatShading: true,
+      }),
+    ),
+    canopyDeepMat: ctx.track(
+      new THREE.MeshStandardMaterial({
+        color: 0x246b42,
+        roughness: 0.82,
+        flatShading: true,
+      }),
+    ),
+    canopyBrightMat: ctx.track(
+      new THREE.MeshStandardMaterial({
+        color: 0x4ba152,
+        roughness: 0.78,
+        flatShading: true,
+      }),
+    ),
+    vineMat: ctx.track(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b8a4e,
+        roughness: 0.84,
+      }),
+    ),
+  };
+
+  for (const p of layout.props) {
+    const banyan = createBanyanTree(p.height, p.lean, banyanAssets, ctx, true);
+    banyan.position.set(p.x, 0, p.z);
+    ctx.root.add(banyan);
+  }
+
+  // 7. 8 Overgrown Temple Rim Portals with Emerald-Gold Swirling Vortices (layout.spawnGates)
+  const vortexTex = getArcaneVortexTexture();
+  const runeTex = getRuneCircleTexture();
+
+  const gatePlinthGeo = ctx.track(new THREE.BoxGeometry(1.14, 0.52, 1.14));
+  const gatePillarGeo = ctx.track(new THREE.CylinderGeometry(0.42, 0.58, 3.45, 6));
+  const gateTipGeo = ctx.track(new THREE.ConeGeometry(0.44, 0.92, 6));
+  const gateArchGeo = ctx.track(
+    new THREE.TorusGeometry(1.65, 0.3, 7, 18, Math.PI),
+  );
+  const gateVortexGeo = ctx.track(new THREE.CircleGeometry(1.52, 28));
+  const gateRuneGeo = ctx.track(new THREE.PlaneGeometry(4.4, 4.4));
+  const gateCrystalGeo = ctx.track(new THREE.OctahedronGeometry(0.46, 0));
+  const miniBrazierGeo = ctx.track(
+    new THREE.CylinderGeometry(0.28, 0.18, 0.5, 7),
+  );
+  const miniFlameGeo = ctx.track(new THREE.ConeGeometry(0.18, 0.48, 5));
+  const miniFlameMat = ctx.track(
+    new THREE.MeshBasicMaterial({ color: 0x52f5a6 }),
+  );
+  const gateHaloMat = ctx.track(
+    new THREE.SpriteMaterial({
+      map: ctx.glowTex,
+      color: 0x62f2a6,
+      transparent: true,
+      opacity: 0.7,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+
+  layout.spawnGates.forEach((gate, idx) => {
+    const group = new THREE.Group();
+    const rimX = Math.cos(gate.angle) * (ARENA_RADIUS + 0.05);
+    const rimZ = Math.sin(gate.angle) * (ARENA_RADIUS + 0.05);
+    group.position.set(rimX, 0, rimZ);
+    group.lookAt(0, 0, 0);
+
+    for (const side of [-1, 1]) {
+      const plinth = new THREE.Mesh(gatePlinthGeo, darkMossStoneMat);
+      plinth.position.set(side * 1.65, 0.26, 0);
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      group.add(plinth);
+
+      const pillar = new THREE.Mesh(gatePillarGeo, mossyStoneMat);
+      pillar.position.set(side * 1.65, 2.22, 0);
+      pillar.castShadow = true;
+      pillar.receiveShadow = true;
+      group.add(pillar);
+
+      const tip = new THREE.Mesh(gateTipGeo, templeGoldMat);
+      tip.position.set(side * 1.65, 4.36, 0);
+      group.add(tip);
+
+      const brazier = new THREE.Mesh(miniBrazierGeo, darkMossStoneMat);
+      brazier.position.set(side * 2.35, 0.25, 0.45);
+      const flame = new THREE.Mesh(miniFlameGeo, miniFlameMat);
+      flame.position.set(side * 2.35, 0.68, 0.45);
+      group.add(brazier, flame);
+    }
+
+    const arch = new THREE.Mesh(gateArchGeo, mossyStoneMat);
+    arch.position.set(0, 2.68, 0);
+    arch.castShadow = true;
+    group.add(arch);
+
+    const archMoss = new THREE.Mesh(archMossPadGeo, lushMossMat);
+    archMoss.position.set(0, 4.35, 0.08);
+    archMoss.scale.set(1.4, 0.42, 0.72);
+    group.add(archMoss);
+
+    if (idx % 2 === 0) {
+      const vine = createFlutteringBanner(
+        0.72,
+        1.75,
+        vineCurtainMat,
+        idx * 1.05,
+        ctx,
+      );
+      vine.position.set(2.15, 2.55, 0.34);
+      group.add(vine);
+    }
+
+    const vortexMat = ctx.track(
+      new THREE.MeshBasicMaterial({
+        map: vortexTex,
+        color: 0x5ef2a4,
+        transparent: true,
+        opacity: 0.48,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    const vortex = new THREE.Mesh(gateVortexGeo, vortexMat);
+    vortex.position.set(0, 2.15, 0.12);
+    group.add(vortex);
+
+    const crystalMat = ctx.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xffe488,
+        emissive: atmosphere.portalColor,
+        emissiveIntensity: 0.46,
+        roughness: 0.22,
+        metalness: 0.22,
+      }),
+    );
+    const crystal = new THREE.Mesh(gateCrystalGeo, crystalMat);
+    crystal.position.set(0, 4.82, 0);
+    group.add(crystal);
+
+    const halo = new THREE.Sprite(gateHaloMat);
+    halo.position.set(0, 4.82, 0);
+    halo.scale.set(1.4, 1.4, 1);
+    group.add(halo);
+
+    const runePadMat = ctx.track(
+      new THREE.MeshBasicMaterial({
+        map: runeTex,
+        color: 0x7ef2a2,
+        transparent: true,
+        opacity: 0.28,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    const runePad = new THREE.Mesh(gateRuneGeo, runePadMat);
+    runePad.rotation.x = -Math.PI / 2;
+    runePad.position.set(0, 0.034, 1.65);
+    group.add(runePad);
+
+    ctx.root.add(group);
+    ctx.gateVisuals.push({
+      x: rimX,
+      z: rimZ,
+      crystal,
+      material: crystalMat,
+      halo,
+      vortex,
+      vortexMat,
+      runePad,
+      runePadMat,
+      pulseTimer: 0,
+    });
+  });
+
+  // 8. Exterior Rainforest Vista: Terraced Jungle Valley, 3 Waterfalls, 6 Sunbeams, Tree Ring & Mayan Pyramid
+  // 3 dramatic cliff waterfalls framing the NW, NE, and WNW visible skyline around the Mayan pyramid
+  const waterfallIndices = new Set<number>([9, 10, 14]);
+  const waterfallPools = Array.from(waterfallIndices).map((idx) => {
+    const a = (idx / 16) * Math.PI * 2;
+    return { x: Math.cos(a) * 72.8, z: Math.sin(a) * 72.8 };
+  });
+
+  const terrainGeo = ctx.track(new THREE.PlaneGeometry(420, 420, 96, 96));
+  terrainGeo.rotateX(-Math.PI / 2);
+  const posAttr = terrainGeo.attributes.position;
+  for (let i = 0; i < posAttr.count; i++) {
+    const x = posAttr.getX(i);
+    const z = posAttr.getZ(i);
+    const dist = Math.hypot(x, z);
+    if (dist <= ARENA_RADIUS + 3.2) {
+      posAttr.setY(i, -2.65);
+    } else {
+      const blend = Math.min(1, (dist - (ARENA_RADIUS + 3.2)) / 24);
+      const swell1 = Math.sin(x * 0.044 + z * 0.034) * 4.4;
+      const swell2 = Math.cos(x * 0.03 - z * 0.048) * 3.5;
+      const valleyBowl = Math.min(20, Math.max(0, (dist - 62) * 0.2));
+      const rawH = swell1 + swell2 + valleyBowl + 2.2;
+      // Soft Mayan jungle terrace shelves stepping smoothly up the valley walls
+      const terraceH = rawH + Math.sin(rawH * 1.15) * 0.65;
+      let y = -2.4 + blend * terraceH;
+
+      // Carve recessed plunge basins beneath the 3 waterfalls so mist pools gleam unobstructed
+      for (const wp of waterfallPools) {
+        const dPool = Math.hypot(x - wp.x, z - wp.z);
+        if (dPool < 14) {
+          const carve = Math.cos((dPool / 14) * Math.PI * 0.5);
+          y = y * (1 - carve) + -2.2 * carve;
+        }
+      }
+      posAttr.setY(i, y);
+    }
+  }
+  terrainGeo.computeVertexNormals();
+
+  const rainforestTerrainMat = ctx.track(createRainforestTerrainMaterial());
+  (rainforestTerrainMat.uniforms.uFogColor.value as THREE.Color).setHex(
+    atmosphere.fogColor,
+  );
+  rainforestTerrainMat.uniforms.uFogNear.value = atmosphere.fogNear;
+  rainforestTerrainMat.uniforms.uFogFar.value = atmosphere.fogFar;
+  ctx.root.add(new THREE.Mesh(terrainGeo, rainforestTerrainMat));
+
+  // Lush Emerald Cliff Ridges with 3 Animated Cascading Jungle Waterfalls & Mist Pools
+  const jungleCliffMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x4b5c4d,
+      roughness: 0.92,
+      flatShading: true,
+    }),
+  );
+  const cliffCanopyMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x2d7845,
+      roughness: 0.84,
+      flatShading: true,
+    }),
+  );
+  const cliffCanopyGeo = ctx.track(new THREE.DodecahedronGeometry(6.5, 1));
+
+  const waterfallMainMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      map: waterfallTex,
+      color: 0x9cfcf0,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  const waterfallVeilMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      map: waterfallTex,
+      color: 0xe6fffc,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  const waterfallGeo = ctx.track(new THREE.PlaneGeometry(5.6, 20.0, 2, 6));
+  const mistPoolGeo = ctx.track(new THREE.CircleGeometry(7.2, 28));
+  const mistPoolMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      map: poolWaterTex,
+      color: 0x4ff5d4,
+      emissive: 0x16806c,
+      emissiveIntensity: 0.45,
+      roughness: 0.16,
+      transparent: true,
+      opacity: 0.9,
+    }),
+  );
+  const mistRingGeo = ctx.track(new THREE.RingGeometry(2.8, 5.6, 28));
+
+  const waterfallMistPuffs: Array<{
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
+    baseX: number;
+    baseY: number;
+    baseZ: number;
+    phase: number;
+  }> = [];
+  const waterfallSplashRings: Array<{
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    phase: number;
+  }> = [];
+
+  for (let i = 0; i < 16; i++) {
+    const angle = (i / 16) * Math.PI * 2;
+    // Keep narrow Northern corridor open so the distant stepped Mayan Pyramid stands grandly visible
+    if (Math.sin(angle) < -0.82) continue;
+
+    const isWaterfallCliff = waterfallIndices.has(i);
+    const dist = isWaterfallCliff ? 84 : 88 + (i % 3) * 8;
+    const height = isWaterfallCliff ? 22 : 14 + (i % 4) * 4.2;
+    const width = isWaterfallCliff ? 28 : 24 + (i % 2) * 6;
+
+    const cliffGroup = new THREE.Group();
+    cliffGroup.position.set(
+      Math.cos(angle) * dist,
+      -1.2,
+      Math.sin(angle) * dist,
+    );
+    cliffGroup.lookAt(0, -1.2, 0);
+
+    const lowerGeo = ctx.track(new THREE.BoxGeometry(width, height * 0.65, 14));
+    const lowerTier = new THREE.Mesh(lowerGeo, jungleCliffMat);
+    lowerTier.position.y = height * 0.32;
+
+    const upperGeo = ctx.track(
+      new THREE.BoxGeometry(width * 0.78, height * 0.46, 10),
+    );
+    const upperTier = new THREE.Mesh(upperGeo, mossyStoneMat);
+    upperTier.position.set((i % 2 === 0 ? 1 : -1) * 1.4, height * 0.78, -1.6);
+    cliffGroup.add(lowerTier, upperTier);
+
+    // Lush emerald canopy crowns blanketing the cliff tops
+    for (let c = -1; c <= 1; c++) {
+      const crown = new THREE.Mesh(
+        cliffCanopyGeo,
+        c === 0 ? lushMossMat : cliffCanopyMat,
+      );
+      crown.position.set(c * (width * 0.28), height * 1.02 + Math.abs(c) * 0.6, -1.2);
+      crown.scale.set(1.25, 0.58, 1.05);
+      cliffGroup.add(crown);
+    }
+
+    if (isWaterfallCliff) {
+      // Animated cascading jungle waterfall sheet + additive foam spray veil
+      const fallMain = new THREE.Mesh(waterfallGeo, waterfallMainMat);
+      fallMain.position.set(0, height * 0.48, 7.6);
+      fallMain.rotation.x = -0.14;
+      cliffGroup.add(fallMain);
+
+      const fallVeil = new THREE.Mesh(waterfallGeo, waterfallVeilMat);
+      fallVeil.position.set(0, height * 0.48, 8.05);
+      fallVeil.rotation.x = -0.14;
+      fallVeil.scale.set(1.18, 1.0, 1.0);
+      cliffGroup.add(fallVeil);
+
+      // Glowing turquoise mist pool & animated expanding splash ring at waterfall foot
+      const mistPool = new THREE.Mesh(mistPoolGeo, mistPoolMat);
+      mistPool.rotation.x = -Math.PI / 2;
+      mistPool.position.set(0, 0.35, 11.2);
+      cliffGroup.add(mistPool);
+
+      const splashMat = ctx.track(
+        new THREE.MeshBasicMaterial({
+          color: 0xd8fff8,
+          transparent: true,
+          opacity: 0.52,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      const splashRing = new THREE.Mesh(mistRingGeo, splashMat);
+      splashRing.rotation.x = -Math.PI / 2;
+      splashRing.position.set(0, 0.46, 11.2);
+      cliffGroup.add(splashRing);
+      waterfallSplashRings.push({
+        mesh: splashRing,
+        mat: splashMat,
+        phase: i * 0.37,
+      });
+
+      // Rising luminous turquoise-white waterfall mist clouds
+      for (let m = 0; m < 4; m++) {
+        const puffMat = ctx.track(
+          new THREE.SpriteMaterial({
+            map: ctx.glowTex,
+            color: 0xd8fff6,
+            transparent: true,
+            opacity: 0.4,
+            depthWrite: false,
+          }),
+        );
+        const puff = new THREE.Sprite(puffMat);
+        const bx = (m - 1.5) * 1.9;
+        const by = 1.6;
+        const bz = 10.6 + (m % 2) * 1.4;
+        puff.position.set(bx, by, bz);
+        cliffGroup.add(puff);
+        waterfallMistPuffs.push({
+          sprite: puff,
+          mat: puffMat,
+          baseX: bx,
+          baseY: by,
+          baseZ: bz,
+          phase: (m / 4) + i * 0.13,
+        });
+      }
+    }
+
+    ctx.root.add(cliffGroup);
+  }
+
+  // 6 Translucent Diagonal Golden Canopy Sunbeam Shafts piercing the clearing
+  const sunbeamGeo = ctx.track(
+    new THREE.CylinderGeometry(2.8, 5.8, 42, 16, 1, true),
+  );
+  const sunbeamMats: THREE.ShaderMaterial[] = [];
+  const sunbeamSpecs = [
+    { x: -30, y: 15, z: -34, scale: 1.05, phase: 0.0 },
+    { x: 26, y: 16, z: -36, scale: 1.15, phase: 1.1 },
+    { x: -42, y: 15, z: -4, scale: 0.95, phase: 2.2 },
+    { x: 42, y: 15, z: -6, scale: 1.0, phase: 3.3 },
+    { x: 20, y: 14, z: 18, scale: 1.1, phase: 4.4 },
+    { x: -26, y: 14, z: 26, scale: 0.92, phase: 5.5 },
+  ];
+  for (const sb of sunbeamSpecs) {
+    const mat = ctx.track(createCanopySunbeamMaterial(sb.phase));
+    const shaft = new THREE.Mesh(sunbeamGeo, mat);
+    shaft.position.set(sb.x, sb.y, sb.z);
+    shaft.rotation.set(0.24, 0, -0.34);
+    shaft.scale.set(sb.scale, 1.0, sb.scale);
+    ctx.root.add(shaft);
+    sunbeamMats.push(mat);
+  }
+
+  // Outer Jungle Tree Ring + Mossy Foothill Boulders & Fern Mounds
+  const outerBoulderGeo = ctx.track(new THREE.DodecahedronGeometry(1.65, 1));
+  const fernMoundGeo = ctx.track(new THREE.DodecahedronGeometry(1.15, 0));
+  for (let i = 0; i < 26; i++) {
+    const a = (i / 26) * Math.PI * 2 + 0.08;
+    const dist = ARENA_RADIUS + 6.4 + (i % 4) * 3.8;
+    const bx = Math.cos(a) * dist;
+    const bz = Math.sin(a) * dist;
+
+    const tree = createBanyanTree(
+      6.4 + (i % 3) * 1.4,
+      (i % 2 === 0 ? 1 : -1) * 0.14,
+      banyanAssets,
+      ctx,
+      false,
+    );
+    tree.position.set(bx, -1.35, bz);
+    tree.rotation.y = a;
+    ctx.root.add(tree);
+
+    if (i % 2 === 0) {
+      const rock = new THREE.Mesh(outerBoulderGeo, darkMossStoneMat);
+      rock.position.set(
+        Math.cos(a + 0.07) * (dist - 1.6),
+        -0.55 + (i % 3) * 0.35,
+        Math.sin(a + 0.07) * (dist - 1.6),
+      );
+      rock.scale.set(1.15, 0.72, 1.0);
+      rock.rotation.set(i * 0.3, a, i * 0.2);
+      ctx.root.add(rock);
+
+      const fern = new THREE.Mesh(fernMoundGeo, lushMossMat);
+      fern.position.set(
+        Math.cos(a - 0.06) * (dist - 1.2),
+        -0.8,
+        Math.sin(a - 0.06) * (dist - 1.2),
+      );
+      fern.scale.set(1.3, 0.65, 1.2);
+      ctx.root.add(fern);
+    }
+  }
+
+  // Distant Stepped Mayan-Style Pyramid Temple perched cleanly atop the Northern jungle ridge
+  const mayanTemple = new THREE.Group();
+  mayanTemple.position.set(0, 9.2, -118);
+
+  const tierDims = [
+    { w: 50, h: 6.5, d: 34, y: 3.25 },
+    { w: 40, h: 6.0, d: 28, y: 9.5 },
+    { w: 31, h: 5.5, d: 22, y: 15.25 },
+    { w: 22, h: 5.2, d: 16, y: 20.6 },
+    { w: 14, h: 4.8, d: 11, y: 25.6 },
+  ];
+  for (let t = 0; t < tierDims.length; t++) {
+    const td = tierDims[t];
+    const tierGeo = ctx.track(new THREE.BoxGeometry(td.w, td.h, td.d));
+    const tierMesh = new THREE.Mesh(
+      tierGeo,
+      t % 2 === 0 ? mossyStoneMat : darkMossStoneMat,
+    );
+    tierMesh.position.y = td.y;
+    mayanTemple.add(tierMesh);
+
+    const trimGeo = ctx.track(
+      new THREE.BoxGeometry(td.w + 0.4, 0.45, td.d + 0.4),
+    );
+    const trim = new THREE.Mesh(
+      trimGeo,
+      t === tierDims.length - 1 ? templeGoldMat : jadeFriezeMat,
+    );
+    trim.position.y = td.y + td.h * 0.42;
+    mayanTemple.add(trim);
+  }
+
+  // Monumental central temple stairway & balustrades descending toward the arena
+  const stairGeo = ctx.track(new THREE.BoxGeometry(9.6, 32, 4.2));
+  const stair = new THREE.Mesh(stairGeo, mossyStoneMat);
+  stair.position.set(0, 14.2, 11.2);
+  stair.rotation.x = -0.44;
+  mayanTemple.add(stair);
+
+  const balustradeGeo = ctx.track(new THREE.BoxGeometry(1.4, 33, 4.8));
+  for (const side of [-1, 1]) {
+    const rail = new THREE.Mesh(balustradeGeo, darkMossStoneMat);
+    rail.position.set(side * 5.4, 14.6, 11.4);
+    rail.rotation.x = -0.44;
+    mayanTemple.add(rail);
+  }
+
+  // Summit Temple Sanctuary Chamber + Glowing Emerald-Gold Portal + Jade Crest
+  const sanctGeo = ctx.track(new THREE.BoxGeometry(11.5, 6.8, 8.2));
+  const sanct = new THREE.Mesh(sanctGeo, mossyStoneMat);
+  sanct.position.y = 31.4;
+  const combGeo = ctx.track(new THREE.BoxGeometry(9.2, 4.2, 2.2));
+  const comb = new THREE.Mesh(combGeo, templeGoldMat);
+  comb.position.y = 36.8;
+  const sanctPortalGeo = ctx.track(new THREE.BoxGeometry(3.8, 4.8, 0.6));
+  const sanctPortalMat = ctx.track(
+    new THREE.MeshBasicMaterial({ color: 0x7effb8 }),
+  );
+  const sanctPortal = new THREE.Mesh(sanctPortalGeo, sanctPortalMat);
+  sanctPortal.position.set(0, 30.8, 4.1);
+  const sanctHaloMat = ctx.track(
+    new THREE.SpriteMaterial({
+      map: ctx.glowTex,
+      color: 0xffe896,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const sanctHalo = new THREE.Sprite(sanctHaloMat);
+  sanctHalo.position.set(0, 34.0, 4.5);
+  sanctHalo.scale.set(22, 22, 1);
+  mayanTemple.add(sanct, comb, sanctPortal, sanctHalo);
+
+  // Overgrown jungle moss drapes framing the Mayan pyramid corners
+  for (const [mx, my, mz] of [
+    [-21, 7.2, 15],
+    [20, 7.2, 15],
+    [-14, 18.2, 9],
+    [13, 18.2, 9],
+  ] as const) {
+    const mound = new THREE.Mesh(cliffCanopyGeo, cliffCanopyMat);
+    mound.position.set(mx, my, mz);
+    mound.scale.set(0.85, 0.55, 0.85);
+    mayanTemple.add(mound);
+  }
+  ctx.root.add(mayanTemple);
+
+  // Circling Vibrant Tropical Canopy Birds
+  addCirclingBirds(6, 0x1ea878, 0xffbe42, 1.38, 16.5, ctx);
+
+  // Fluttering Emerald-Gold Fireflies weaving softly through the canopy clearing
+  const fireflyCount = 120;
+  const goldFlyPos = new Float32Array(fireflyCount * 3);
+  const goldFlyBase = new Float32Array(fireflyCount * 3);
+  const emeraldFlyPos = new Float32Array(fireflyCount * 3);
+  const emeraldFlyBase = new Float32Array(fireflyCount * 3);
+
+  for (let i = 0; i < fireflyCount; i++) {
+    const r1 = Math.sqrt(Math.random()) * (ARENA_RADIUS + 12);
+    const a1 = Math.random() * Math.PI * 2;
+    const x1 = Math.cos(a1) * r1;
+    const y1 = 0.6 + Math.random() * 8.4;
+    const z1 = Math.sin(a1) * r1;
+    goldFlyPos[i * 3] = x1;
+    goldFlyPos[i * 3 + 1] = y1;
+    goldFlyPos[i * 3 + 2] = z1;
+    goldFlyBase[i * 3] = x1;
+    goldFlyBase[i * 3 + 1] = y1;
+    goldFlyBase[i * 3 + 2] = z1;
+
+    const r2 = Math.sqrt(Math.random()) * (ARENA_RADIUS + 14);
+    const a2 = Math.random() * Math.PI * 2;
+    const x2 = Math.cos(a2) * r2;
+    const y2 = 0.5 + Math.random() * 7.8;
+    const z2 = Math.sin(a2) * r2;
+    emeraldFlyPos[i * 3] = x2;
+    emeraldFlyPos[i * 3 + 1] = y2;
+    emeraldFlyPos[i * 3 + 2] = z2;
+    emeraldFlyBase[i * 3] = x2;
+    emeraldFlyBase[i * 3 + 1] = y2;
+    emeraldFlyBase[i * 3 + 2] = z2;
+  }
+
+  const goldFlyGeo = ctx.track(new THREE.BufferGeometry());
+  goldFlyGeo.setAttribute('position', new THREE.BufferAttribute(goldFlyPos, 3));
+  const goldFlyMat = ctx.track(
+    new THREE.PointsMaterial({
+      color: 0xffe87a,
+      size: 0.34,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const goldFlies = new THREE.Points(goldFlyGeo, goldFlyMat);
+  ctx.root.add(goldFlies);
+
+  const emeraldFlyGeo = ctx.track(new THREE.BufferGeometry());
+  emeraldFlyGeo.setAttribute(
+    'position',
+    new THREE.BufferAttribute(emeraldFlyPos, 3),
+  );
+  const emeraldFlyMat = ctx.track(
+    new THREE.PointsMaterial({
+      color: 0x58ffae,
+      size: 0.3,
+      transparent: true,
+      opacity: 0.84,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const emeraldFlies = new THREE.Points(emeraldFlyGeo, emeraldFlyMat);
+  ctx.root.add(emeraldFlies);
+
+  // Per-frame Dense Rainforest updater
+  ctx.customUpdaters.push((dt, animTime) => {
+    rainforestTerrainMat.uniforms.uTime.value = animTime;
+    waterfallTex.offset.y += dt * 1.15;
+
+    for (const sbMat of sunbeamMats) {
+      sbMat.uniforms.uTime.value = animTime;
+    }
+
+    poolWaterMesh.rotation.z += dt * 0.1;
+    poolFoamMesh.scale.setScalar(1 + Math.sin(animTime * 2.0) * 0.02);
+
+    lilyPads.forEach((pad, idx) => {
+      pad.position.y = 0.06 + Math.sin(animTime * 2.1 + idx * 1.7) * 0.022;
+      pad.rotation.y += dt * (idx % 2 === 0 ? 0.12 : -0.1);
+    });
+
+    for (const sr of waterfallSplashRings) {
+      const cycle = (animTime * 0.65 + sr.phase) % 1;
+      sr.mesh.scale.setScalar(0.65 + cycle * 0.95);
+      sr.mat.opacity = Math.sin(cycle * Math.PI) * 0.56;
+    }
+
+    for (const puff of waterfallMistPuffs) {
+      const cycle = (animTime * 0.42 + puff.phase) % 1;
+      puff.sprite.position.set(
+        puff.baseX + Math.sin(animTime * 1.3 + puff.phase * 10) * 0.7,
+        puff.baseY + cycle * 4.8,
+        puff.baseZ + Math.cos(animTime * 1.1 + puff.phase * 8) * 0.5,
+      );
+      const scale = 2.6 + cycle * 4.2;
+      puff.sprite.scale.set(scale, scale, 1);
+      puff.mat.opacity = Math.sin(cycle * Math.PI) * 0.42;
+    }
+
+    const gPos = goldFlies.geometry.attributes.position as THREE.BufferAttribute;
+    const ePos = emeraldFlies.geometry.attributes
+      .position as THREE.BufferAttribute;
+    for (let i = 0; i < fireflyCount; i++) {
+      const i3 = i * 3;
+      const p1 = i * 0.73;
+      gPos.setXYZ(
+        i,
+        goldFlyBase[i3] + Math.sin(animTime * 0.85 + p1) * 1.8,
+        goldFlyBase[i3 + 1] + Math.sin(animTime * 1.65 + p1 * 1.4) * 0.72,
+        goldFlyBase[i3 + 2] + Math.cos(animTime * 0.72 + p1 * 1.1) * 1.8,
+      );
+
+      const p2 = i * 0.91 + 2.3;
+      ePos.setXYZ(
+        i,
+        emeraldFlyBase[i3] + Math.cos(animTime * 0.78 + p2) * 1.9,
+        emeraldFlyBase[i3 + 1] + Math.sin(animTime * 1.85 + p2 * 1.3) * 0.68,
+        emeraldFlyBase[i3 + 2] + Math.sin(animTime * 0.68 + p2 * 1.2) * 1.9,
+      );
+    }
+    gPos.needsUpdate = true;
+    ePos.needsUpdate = true;
+    goldFlyMat.opacity = 0.72 + Math.sin(animTime * 3.1) * 0.16;
+    emeraldFlyMat.opacity = 0.7 + Math.cos(animTime * 2.7) * 0.16;
+  });
+}
+
+// ============================================================================
+// BIOME 5: ALPINE VALLEY (Sunlit Summit Sanctuary, Alps Peaks & Cloud Sea)
+// ============================================================================
+
+function buildAlpineBiome(config: BiomeConfig, ctx: BiomeBuildContext): void {
+  const { layout, atmosphere } = config;
+  const floorTex = createAlpineGraniteFlagstoneTextures();
+  const stoneTex = createWeatheredStoneTextures();
+  const pennantTex = createAlpinePennantTexture();
+  const springWaterTex = createOasisWaterTexture();
+
+  ctx.track(floorTex.map);
+  ctx.track(floorTex.bumpMap);
+  ctx.track(stoneTex.map);
+  ctx.track(stoneTex.bumpMap);
+  ctx.track(pennantTex);
+  ctx.track(springWaterTex);
+
+  const alpineGraniteMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0xc8d2dc,
+      bumpMap: stoneTex.bumpMap,
+      bumpScale: 0.12,
+      roughness: 0.78,
+      metalness: 0.08,
+      flatShading: true,
+    }),
+  );
+  const darkGraniteMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x6f7f92,
+      bumpMap: stoneTex.bumpMap,
+      bumpScale: 0.12,
+      roughness: 0.84,
+      metalness: 0.08,
+      flatShading: true,
+    }),
+  );
+  const paleGraniteMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0xdce4ec,
+      roughness: 0.76,
+      metalness: 0.06,
+      flatShading: true,
+    }),
+  );
+  const summitGoldMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0xf4cc68,
+      emissive: 0xb88022,
+      emissiveIntensity: 0.28,
+      roughness: 0.3,
+      metalness: 0.64,
+      flatShading: true,
+    }),
+  );
+  const skyEnamelMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x6ec8ff,
+      emissive: 0x2a76b8,
+      emissiveIntensity: 0.38,
+      roughness: 0.26,
+      metalness: 0.28,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const snowTrimMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0xf6fbff,
+      roughness: 0.72,
+      metalness: 0.04,
+      flatShading: true,
+    }),
+  );
+  const pennantMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      map: pennantTex,
+      transparent: true,
+      alphaTest: 0.25,
+      roughness: 0.74,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  // 1. Bright Sunlit Mountain-Granite Flagstone Floor Disc + Sky-Gold Wind-Compass Medallion + Stone Rim
+  const platformGeo = ctx.track(
+    new THREE.CylinderGeometry(ARENA_RADIUS + 0.9, ARENA_RADIUS + 3.0, 2.6, 80),
+  );
+  const platformMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      map: floorTex.map,
+      bumpMap: floorTex.bumpMap,
+      bumpScale: 0.08,
+      roughness: 0.74,
+      metalness: 0.08,
+    }),
+  );
+  const platform = new THREE.Mesh(platformGeo, platformMat);
+  platform.position.y = -1.3;
+  platform.receiveShadow = true;
+  ctx.root.add(platform);
+
+  const rimGeo = ctx.track(
+    new THREE.TorusGeometry(ARENA_RADIUS + 0.55, 0.58, 12, 80),
+  );
+  const rim = new THREE.Mesh(rimGeo, alpineGraniteMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.14;
+  rim.receiveShadow = true;
+  rim.castShadow = true;
+  ctx.root.add(rim);
+
+  // Carved summit parapet bollards & gilded wind-stone markers outside playable rim
+  const bollardGeo = ctx.track(new THREE.CylinderGeometry(0.42, 0.54, 1.05, 6));
+  const bollardCapGeo = ctx.track(new THREE.ConeGeometry(0.42, 0.45, 6));
+  for (let i = 0; i < 32; i++) {
+    const a = (i / 32) * Math.PI * 2;
+    const bx = Math.cos(a) * (ARENA_RADIUS + 1.22);
+    const bz = Math.sin(a) * (ARENA_RADIUS + 1.22);
+    const post = new THREE.Mesh(bollardGeo, darkGraniteMat);
+    post.position.set(bx, 0.42, bz);
+    post.receiveShadow = true;
+    ctx.root.add(post);
+
+    const cap = new THREE.Mesh(
+      bollardCapGeo,
+      i % 2 === 0 ? summitGoldMat : snowTrimMat,
+    );
+    cap.position.set(bx, 1.15, bz);
+    ctx.root.add(cap);
+  }
+
+  // Concentric sunlit sky-gold summit courtyard rings
+  for (const [idx, r] of [19.2, 28.5, 37.0, ARENA_RADIUS - 1.0].entries()) {
+    const ringGeo = ctx.track(new THREE.RingGeometry(r - 0.16, r + 0.16, 80));
+    const ring = new THREE.Mesh(
+      ringGeo,
+      idx % 2 === 0 ? summitGoldMat : skyEnamelMat,
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.02;
+    ring.receiveShadow = true;
+    ctx.root.add(ring);
+  }
+
+  // Central Inlaid Sky-Gold Wind-Compass Medallion Plaza
+  const compassGroup = new THREE.Group();
+  const plazaRadius = 8.8;
+  const plazaBaseGeo = ctx.track(new THREE.CircleGeometry(plazaRadius, 48));
+  const plazaBaseMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0xe6edf2,
+      roughness: 0.66,
+      metalness: 0.1,
+    }),
+  );
+  const plazaBase = new THREE.Mesh(plazaBaseGeo, plazaBaseMat);
+  plazaBase.rotation.x = -Math.PI / 2;
+  plazaBase.position.y = 0.015;
+  plazaBase.receiveShadow = true;
+  compassGroup.add(plazaBase);
+
+  const plazaCurbGeo = ctx.track(
+    new THREE.TorusGeometry(plazaRadius, 0.18, 8, 48),
+  );
+  const plazaCurb = new THREE.Mesh(plazaCurbGeo, darkGraniteMat);
+  plazaCurb.rotation.x = Math.PI / 2;
+  plazaCurb.position.y = 0.05;
+  compassGroup.add(plazaCurb);
+
+  const innerRingGeo = ctx.track(new THREE.RingGeometry(1.75, 2.25, 36));
+  const innerRing = new THREE.Mesh(innerRingGeo, summitGoldMat);
+  innerRing.rotation.x = -Math.PI / 2;
+  innerRing.position.y = 0.028;
+  compassGroup.add(innerRing);
+
+  const skyBandGeo = ctx.track(new THREE.RingGeometry(4.6, 5.15, 48));
+  const skyBand = new THREE.Mesh(skyBandGeo, skyEnamelMat);
+  skyBand.rotation.x = -Math.PI / 2;
+  skyBand.position.y = 0.026;
+  compassGroup.add(skyBand);
+
+  const outerRingGeo = ctx.track(new THREE.RingGeometry(7.05, 7.45, 48));
+  const outerRing = new THREE.Mesh(outerRingGeo, summitGoldMat);
+  outerRing.rotation.x = -Math.PI / 2;
+  outerRing.position.y = 0.028;
+  compassGroup.add(outerRing);
+
+  // 8-point sky-gold wind-compass rose rays
+  const cardinalRayGeo = ctx.track(new THREE.PlaneGeometry(0.32, 15.2));
+  const intercardinalRayGeo = ctx.track(new THREE.PlaneGeometry(0.18, 12.6));
+  for (let i = 0; i < 4; i++) {
+    const ray = new THREE.Mesh(
+      i % 2 === 0 ? cardinalRayGeo : intercardinalRayGeo,
+      i % 2 === 0 ? summitGoldMat : skyEnamelMat,
+    );
+    ray.rotation.x = -Math.PI / 2;
+    ray.rotation.z = (i / 4) * Math.PI;
+    ray.position.y = 0.025;
+    compassGroup.add(ray);
+  }
+
+  const compassDiamondGeo = ctx.track(new THREE.CircleGeometry(0.35, 4));
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const mark = new THREE.Mesh(
+      compassDiamondGeo,
+      i % 2 === 0 ? summitGoldMat : skyEnamelMat,
+    );
+    mark.rotation.x = -Math.PI / 2;
+    mark.rotation.z = a;
+    mark.position.set(Math.cos(a) * 8.05, 0.03, Math.sin(a) * 8.05);
+    compassGroup.add(mark);
+  }
+  ctx.root.add(compassGroup);
+
+  // 2. Sculpted Alpine Granite & Gold Summit Wind-Arches with Fluttering Sky-Blue & Gold Pennants
+  const archPlinthGeo = ctx.track(new THREE.BoxGeometry(2.04, 0.58, 2.04));
+  const archColGeo = ctx.track(new THREE.CylinderGeometry(0.74, 0.9, 4.35, 8));
+  const archGoldCollarGeo = ctx.track(
+    new THREE.CylinderGeometry(0.86, 0.88, 0.26, 8),
+  );
+  const archCapGeo = ctx.track(new THREE.BoxGeometry(1.98, 0.44, 1.98));
+  const archRibGeo = ctx.track(new THREE.BoxGeometry(4.0, 0.72, 1.32));
+  const archFinialGeo = ctx.track(new THREE.OctahedronGeometry(0.54, 0));
+  const archSpireGeo = ctx.track(new THREE.ConeGeometry(0.28, 1.35, 6));
+  const archGoldCrownGeo = ctx.track(new THREE.TorusGeometry(0.95, 0.12, 8, 20));
+
+  layout.archways.forEach((arch, idx) => {
+    const group = new THREE.Group();
+    group.position.set(arch.x, 0, arch.z);
+    group.rotation.y = arch.rotationY;
+
+    const halfSpan = arch.span * 0.5;
+    for (const side of [-1, 1]) {
+      const px = side * halfSpan;
+
+      const plinth = new THREE.Mesh(archPlinthGeo, darkGraniteMat);
+      plinth.position.set(px, 0.29, 0);
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      group.add(plinth);
+
+      const col = new THREE.Mesh(archColGeo, alpineGraniteMat);
+      col.position.set(px, 2.74, 0);
+      col.castShadow = true;
+      col.receiveShadow = true;
+      group.add(col);
+
+      const goldCollar = new THREE.Mesh(archGoldCollarGeo, summitGoldMat);
+      goldCollar.position.set(px, 4.25, 0);
+      group.add(goldCollar);
+
+      const cap = new THREE.Mesh(archCapGeo, paleGraniteMat);
+      cap.position.set(px, 5.0, 0);
+      cap.castShadow = true;
+      cap.receiveShadow = true;
+      group.add(cap);
+
+      const pillarSpire = new THREE.Mesh(archSpireGeo, summitGoldMat);
+      pillarSpire.position.set(px, 5.88, 0);
+      group.add(pillarSpire);
+
+      const pennant = createFlutteringBanner(
+        0.96,
+        2.4,
+        pennantMat,
+        idx * 1.35 + side * 0.75,
+        ctx,
+      );
+      pennant.position.set(side * (halfSpan - 0.96), 3.52, 0.54);
+      group.add(pennant);
+    }
+
+    // Soaring sculpted twin granite & gold summit wind-arch span
+    const leftSpan = new THREE.Mesh(archRibGeo, alpineGraniteMat);
+    leftSpan.position.set(-halfSpan * 0.48, 5.65, 0);
+    leftSpan.rotation.z = 0.22;
+    leftSpan.castShadow = true;
+    group.add(leftSpan);
+
+    const rightSpan = new THREE.Mesh(archRibGeo, alpineGraniteMat);
+    rightSpan.position.set(halfSpan * 0.48, 5.65, 0);
+    rightSpan.rotation.z = -0.22;
+    rightSpan.castShadow = true;
+    group.add(rightSpan);
+
+    const goldCrown = new THREE.Mesh(archGoldCrownGeo, summitGoldMat);
+    goldCrown.position.set(0, 6.42, 0);
+    group.add(goldCrown);
+
+    const apexGem = new THREE.Mesh(archFinialGeo, skyEnamelMat);
+    apexGem.position.set(0, 6.42, 0);
+    group.add(apexGem);
+
+    ctx.root.add(group);
+  });
+
+  // 3. Weathered Layered Alpine Stone Walls (strictly inside layout.walls OBBs)
+  const graniteChunkGeo = ctx.track(new THREE.DodecahedronGeometry(0.32, 0));
+  for (const wall of layout.walls) {
+    const group = new THREE.Group();
+    group.position.set(wall.x, 0, wall.z);
+    group.rotation.y = wall.rotationY;
+
+    const w = (wall.halfWidth - 0.16) * 2;
+    const d = (wall.halfDepth - 0.24) * 2;
+
+    const baseGeo = ctx.track(new THREE.BoxGeometry(w, 1.34, d));
+    const base = new THREE.Mesh(baseGeo, darkGraniteMat);
+    base.position.y = 0.67;
+    base.castShadow = true;
+    base.receiveShadow = true;
+    group.add(base);
+
+    // Gilded wind-line trim strictly within wall OBB
+    const trimGeo = ctx.track(new THREE.BoxGeometry(w * 0.96, 0.18, d + 0.06));
+    const trim = new THREE.Mesh(trimGeo, summitGoldMat);
+    trim.position.y = 1.24;
+    group.add(trim);
+
+    // Layered weathered alpine granite courses + crisp snow-dusted parapet caps
+    const leftBlockGeo = ctx.track(
+      new THREE.BoxGeometry(w * 0.48, 0.78, d * 0.88),
+    );
+    const leftBlock = new THREE.Mesh(leftBlockGeo, alpineGraniteMat);
+    leftBlock.position.set(-w * 0.22, 1.72, 0);
+    leftBlock.castShadow = true;
+    leftBlock.receiveShadow = true;
+    group.add(leftBlock);
+
+    const rightBlockGeo = ctx.track(
+      new THREE.BoxGeometry(w * 0.34, 0.56, d * 0.84),
+    );
+    const rightBlock = new THREE.Mesh(rightBlockGeo, paleGraniteMat);
+    rightBlock.position.set(w * 0.28, 1.6, 0);
+    rightBlock.castShadow = true;
+    group.add(rightBlock);
+
+    const snowCapLGeo = ctx.track(
+      new THREE.BoxGeometry(w * 0.46, 0.16, d * 0.82),
+    );
+    const snowCapL = new THREE.Mesh(snowCapLGeo, snowTrimMat);
+    snowCapL.position.set(-w * 0.22, 2.16, 0);
+    group.add(snowCapL);
+
+    const snowCapRGeo = ctx.track(
+      new THREE.BoxGeometry(w * 0.32, 0.14, d * 0.78),
+    );
+    const snowCapR = new THREE.Mesh(snowCapRGeo, snowTrimMat);
+    snowCapR.position.set(w * 0.28, 1.94, 0);
+    group.add(snowCapR);
+
+    const rock1 = new THREE.Mesh(graniteChunkGeo, paleGraniteMat);
+    rock1.position.set(w * 0.16, 0.2, d * 0.32);
+    rock1.scale.set(0.95, 0.62, 0.68);
+    group.add(rock1);
+
+    const rock2 = new THREE.Mesh(graniteChunkGeo, darkGraniteMat);
+    rock2.position.set(-w * 0.34, 0.18, -d * 0.32);
+    rock2.scale.set(0.85, 0.54, 0.68);
+    group.add(rock2);
+
+    ctx.root.add(group);
+  }
+
+  // 4. Gilded Summit Wind-Lantern Pillars Burning Crisp Warm-Gold Dawn Flames (layout.torches)
+  const standGeo = ctx.track(new THREE.CylinderGeometry(0.32, 0.52, 1.05, 6));
+  const lanternBaseGeo = ctx.track(
+    new THREE.CylinderGeometry(0.52, 0.38, 0.26, 6),
+  );
+  const strutGeo = ctx.track(new THREE.CylinderGeometry(0.045, 0.045, 0.96, 5));
+  const roofGeo = ctx.track(new THREE.ConeGeometry(0.58, 0.54, 6));
+  const outerFlameGeo = ctx.track(new THREE.ConeGeometry(0.28, 0.84, 6));
+  const innerFlameGeo = ctx.track(new THREE.ConeGeometry(0.14, 0.52, 5));
+  const groundPoolGeo = ctx.track(new THREE.CircleGeometry(3.8, 24));
+
+  const dawnOuterMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      color: 0xffcf5c,
+      transparent: true,
+      opacity: 0.94,
+    }),
+  );
+  const dawnInnerMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      color: 0xfffce0,
+      transparent: true,
+      opacity: 0.98,
+    }),
+  );
+  const dawnHaloMat = ctx.track(
+    new THREE.SpriteMaterial({
+      map: ctx.glowTex,
+      color: 0xffdf80,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+
+  layout.torches.forEach((pos, idx) => {
+    const group = new THREE.Group();
+    group.position.set(pos.x, 0, pos.z);
+
+    const stand = new THREE.Mesh(standGeo, alpineGraniteMat);
+    stand.position.y = 0.525;
+    stand.castShadow = true;
+    stand.receiveShadow = true;
+    group.add(stand);
+
+    const lanternBase = new THREE.Mesh(lanternBaseGeo, summitGoldMat);
+    lanternBase.position.y = 1.16;
+    group.add(lanternBase);
+
+    for (let s = 0; s < 4; s++) {
+      const a = (s / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const strut = new THREE.Mesh(strutGeo, summitGoldMat);
+      strut.position.set(Math.cos(a) * 0.34, 1.72, Math.sin(a) * 0.34);
+      group.add(strut);
+    }
+
+    const roof = new THREE.Mesh(roofGeo, summitGoldMat);
+    roof.position.y = 2.44;
+    roof.castShadow = true;
+    group.add(roof);
+
+    const outerFlame = new THREE.Mesh(outerFlameGeo, dawnOuterMat);
+    outerFlame.position.y = 1.66;
+    group.add(outerFlame);
+
+    const innerFlame = new THREE.Mesh(innerFlameGeo, dawnInnerMat);
+    innerFlame.position.y = 1.56;
+    group.add(innerFlame);
+
+    const halo = new THREE.Sprite(dawnHaloMat);
+    halo.position.y = 1.72;
+    halo.scale.set(2.7, 2.7, 1);
+    group.add(halo);
+
+    const groundPoolMat = ctx.track(
+      new THREE.MeshBasicMaterial({
+        map: ctx.glowTex,
+        color: 0xffd874,
+        transparent: true,
+        opacity: 0.3,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const groundPool = new THREE.Mesh(groundPoolGeo, groundPoolMat);
+    groundPool.rotation.x = -Math.PI / 2;
+    groundPool.position.y = 0.026;
+    group.add(groundPool);
+
+    ctx.root.add(group);
+    ctx.torchVisuals.push({
+      outerFlame,
+      innerFlame,
+      halo,
+      groundPool,
+      groundPoolMat,
+      phase: idx * 1.33,
+    });
+  });
+
+  // 5. Shimmering Alpine Mountain Spring Ringed by Pale Granite Boulders (layout.hazardZone)
+  const spring = layout.hazardZone;
+  const springGroup = new THREE.Group();
+  springGroup.position.set(spring.x, 0, spring.z);
+
+  const springWaterGeo = ctx.track(
+    new THREE.CircleGeometry(spring.radius - 0.2, 44),
+  );
+  const springWaterMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      map: springWaterTex,
+      color: 0x7ae2ff,
+      emissive: 0x2685b8,
+      emissiveIntensity: 0.38,
+      roughness: 0.12,
+      metalness: 0.24,
+      transparent: true,
+      opacity: 0.9,
+    }),
+  );
+  const springWaterMesh = new THREE.Mesh(springWaterGeo, springWaterMat);
+  springWaterMesh.rotation.x = -Math.PI / 2;
+  springWaterMesh.position.y = 0.034;
+  springWaterMesh.receiveShadow = true;
+  springGroup.add(springWaterMesh);
+
+  const springShimmerGeo = ctx.track(
+    new THREE.RingGeometry(spring.radius - 0.52, spring.radius - 0.18, 44),
+  );
+  const springShimmerMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      color: 0xedfaff,
+      transparent: true,
+      opacity: 0.5,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  const springShimmerMesh = new THREE.Mesh(springShimmerGeo, springShimmerMat);
+  springShimmerMesh.rotation.x = -Math.PI / 2;
+  springShimmerMesh.position.y = 0.042;
+  springGroup.add(springShimmerMesh);
+
+  const springBoulderGeo = ctx.track(new THREE.DodecahedronGeometry(0.48, 1));
+  const springSnowGeo = ctx.track(new THREE.DodecahedronGeometry(0.3, 0));
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2 + (i % 2) * 0.08;
+    const rx = Math.cos(a) * (spring.radius - 0.04);
+    const rz = Math.sin(a) * (spring.radius - 0.04);
+    const boulder = new THREE.Mesh(
+      springBoulderGeo,
+      i % 3 === 0 ? alpineGraniteMat : paleGraniteMat,
+    );
+    boulder.position.set(rx, 0.14, rz);
+    boulder.scale.set(
+      0.95 + (i % 3) * 0.24,
+      0.48,
+      0.8 + ((i + 1) % 3) * 0.2,
+    );
+    boulder.rotation.y = a;
+    boulder.receiveShadow = true;
+    springGroup.add(boulder);
+
+    if (i % 3 === 0) {
+      const snowCap = new THREE.Mesh(springSnowGeo, snowTrimMat);
+      snowCap.position.set(rx, 0.34, rz);
+      snowCap.scale.set(1.0, 0.32, 0.88);
+      springGroup.add(snowCap);
+    }
+  }
+
+  // Sunlit alpine meadow grass tufts & golden edelweiss accents near spring edge
+  const tuftMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x6ba65c,
+      roughness: 0.82,
+      flatShading: true,
+    }),
+  );
+  const tuftGeo = ctx.track(new THREE.ConeGeometry(0.18, 0.56, 5));
+  for (const a of [0.35, 1.1, 2.05, 3.15, 4.2, 5.15]) {
+    for (let k = -1; k <= 1; k++) {
+      const tuft = new THREE.Mesh(tuftGeo, tuftMat);
+      const r = spring.radius + 0.18 + Math.abs(k) * 0.14;
+      tuft.position.set(
+        Math.cos(a + k * 0.07) * r,
+        0.24,
+        Math.sin(a + k * 0.07) * r,
+      );
+      tuft.rotation.z = k * 0.22;
+      springGroup.add(tuft);
+    }
+  }
+  ctx.root.add(springGroup);
+
+  // 6. Tall Tapered Snow-Dusted Alpine Pines at layout.props (swaying in the breeze)
+  const pineAssets: AlpinePineAssets = {
+    trunkGeo: ctx.track(new THREE.CylinderGeometry(0.14, 0.3, 2.4, 6)),
+    boughGeo: ctx.track(new THREE.ConeGeometry(1.0, 1.0, 7)),
+    snowGeo: ctx.track(new THREE.ConeGeometry(1.0, 1.0, 7)),
+    trunkMat: ctx.track(
+      new THREE.MeshStandardMaterial({
+        color: 0x5c4234,
+        roughness: 0.9,
+        flatShading: true,
+      }),
+    ),
+    needleMat: ctx.track(
+      new THREE.MeshStandardMaterial({
+        color: 0x265f4d,
+        roughness: 0.82,
+        flatShading: true,
+      }),
+    ),
+    snowMat: snowTrimMat,
+  };
+
+  for (const p of layout.props) {
+    const pine = createAlpinePine(p.height, p.lean, pineAssets, ctx, true);
+    pine.position.set(p.x, 0, p.z);
+    ctx.root.add(pine);
+  }
+
+  // 7. 8 Carved Summit Monolith Rim Portals with Sky-Gold Swirling Vortices (layout.spawnGates)
+  const vortexTex = getArcaneVortexTexture();
+  const runeTex = getRuneCircleTexture();
+
+  const gatePlinthGeo = ctx.track(new THREE.BoxGeometry(1.14, 0.52, 1.14));
+  const gatePillarGeo = ctx.track(new THREE.CylinderGeometry(0.4, 0.56, 3.6, 6));
+  const gateTipGeo = ctx.track(new THREE.ConeGeometry(0.42, 1.05, 6));
+  const gateArchGeo = ctx.track(
+    new THREE.TorusGeometry(1.65, 0.28, 7, 18, Math.PI),
+  );
+  const gateVortexGeo = ctx.track(new THREE.CircleGeometry(1.52, 28));
+  const gateRuneGeo = ctx.track(new THREE.PlaneGeometry(4.4, 4.4));
+  const gateCrystalGeo = ctx.track(new THREE.OctahedronGeometry(0.46, 0));
+  const miniLanternGeo = ctx.track(
+    new THREE.CylinderGeometry(0.24, 0.2, 0.56, 6),
+  );
+  const miniFlameGeo = ctx.track(new THREE.ConeGeometry(0.16, 0.44, 5));
+  const miniFlameMat = ctx.track(
+    new THREE.MeshBasicMaterial({ color: 0xffd66e }),
+  );
+  const gateHaloMat = ctx.track(
+    new THREE.SpriteMaterial({
+      map: ctx.glowTex,
+      color: 0x8ce2ff,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+
+  layout.spawnGates.forEach((gate, idx) => {
+    const group = new THREE.Group();
+    const rimX = Math.cos(gate.angle) * (ARENA_RADIUS + 0.05);
+    const rimZ = Math.sin(gate.angle) * (ARENA_RADIUS + 0.05);
+    group.position.set(rimX, 0, rimZ);
+    group.lookAt(0, 0, 0);
+
+    for (const side of [-1, 1]) {
+      const plinth = new THREE.Mesh(gatePlinthGeo, darkGraniteMat);
+      plinth.position.set(side * 1.65, 0.26, 0);
+      plinth.castShadow = true;
+      group.add(plinth);
+
+      const pillar = new THREE.Mesh(gatePillarGeo, alpineGraniteMat);
+      pillar.position.set(side * 1.65, 2.28, 0);
+      pillar.castShadow = true;
+      group.add(pillar);
+
+      const tip = new THREE.Mesh(gateTipGeo, summitGoldMat);
+      tip.position.set(side * 1.65, 4.54, 0);
+      group.add(tip);
+
+      const lantern = new THREE.Mesh(miniLanternGeo, summitGoldMat);
+      lantern.position.set(side * 2.35, 0.28, 0.45);
+      const flame = new THREE.Mesh(miniFlameGeo, miniFlameMat);
+      flame.position.set(side * 2.35, 0.72, 0.45);
+      group.add(lantern, flame);
+    }
+
+    const arch = new THREE.Mesh(gateArchGeo, paleGraniteMat);
+    arch.position.set(0, 2.74, 0);
+    arch.castShadow = true;
+    group.add(arch);
+
+    if (idx % 2 === 0) {
+      const pBanner = createFlutteringBanner(
+        0.65,
+        1.68,
+        pennantMat,
+        idx * 0.95,
+        ctx,
+      );
+      pBanner.position.set(2.16, 2.64, 0.34);
+      group.add(pBanner);
+    }
+
+    const vortexMat = ctx.track(
+      new THREE.MeshBasicMaterial({
+        map: vortexTex,
+        color: 0x8ad8ff,
+        transparent: true,
+        opacity: 0.48,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    const vortex = new THREE.Mesh(gateVortexGeo, vortexMat);
+    vortex.position.set(0, 2.18, 0.12);
+    group.add(vortex);
+
+    const crystalMat = ctx.track(
+      new THREE.MeshStandardMaterial({
+        color: 0xffe48a,
+        emissive: atmosphere.portalColor,
+        emissiveIntensity: 0.48,
+        roughness: 0.2,
+        metalness: 0.26,
+      }),
+    );
+    const crystal = new THREE.Mesh(gateCrystalGeo, crystalMat);
+    crystal.position.set(0, 4.86, 0);
+    group.add(crystal);
+
+    const halo = new THREE.Sprite(gateHaloMat);
+    halo.position.set(0, 4.86, 0);
+    halo.scale.set(1.42, 1.42, 1);
+    group.add(halo);
+
+    const runePadMat = ctx.track(
+      new THREE.MeshBasicMaterial({
+        map: runeTex,
+        color: 0xffe07d,
+        transparent: true,
+        opacity: 0.3,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    const runePad = new THREE.Mesh(gateRuneGeo, runePadMat);
+    runePad.rotation.x = -Math.PI / 2;
+    runePad.position.set(0, 0.034, 1.65);
+    group.add(runePad);
+
+    ctx.root.add(group);
+    ctx.gateVisuals.push({
+      x: rimX,
+      z: rimZ,
+      crystal,
+      material: crystalMat,
+      halo,
+      vortex,
+      vortexMat,
+      runePad,
+      runePadMat,
+      pulseTimer: 0,
+    });
+  });
+
+  // 8. Exterior Alpine Vista: Mountain Valley & Ridges, Ring of Jagged Snow-Capped Alps, Clouds & Golden Sanctuary
+  const terrainGeo = ctx.track(new THREE.PlaneGeometry(420, 420, 96, 96));
+  terrainGeo.rotateX(-Math.PI / 2);
+  const posAttr = terrainGeo.attributes.position;
+  for (let i = 0; i < posAttr.count; i++) {
+    const x = posAttr.getX(i);
+    const z = posAttr.getZ(i);
+    const dist = Math.hypot(x, z);
+    if (dist <= ARENA_RADIUS + 3.2) {
+      posAttr.setY(i, -2.65);
+    } else {
+      const blend = Math.min(1, (dist - (ARENA_RADIUS + 3.2)) / 24);
+      const ridge1 = Math.sin(x * 0.038 + z * 0.032) * 5.2;
+      const ridge2 = Math.cos(x * 0.026 - z * 0.044) * 4.4;
+      const valleyRise = Math.min(28, Math.max(0, (dist - 60) * 0.25));
+      const alpineSpur =
+        dist > 78
+          ? Math.max(0, Math.sin(Math.atan2(z, x) * 9.0 + 0.4) * 8.5) *
+            Math.min(1, (dist - 78) / 36)
+          : 0;
+      posAttr.setY(
+        i,
+        -2.4 + blend * (ridge1 + ridge2 + valleyRise + alpineSpur + 2.4),
+      );
+    }
+  }
+  terrainGeo.computeVertexNormals();
+
+  const alpineTerrainMat = ctx.track(createAlpineTerrainMaterial());
+  (alpineTerrainMat.uniforms.uFogColor.value as THREE.Color).setHex(
+    atmosphere.fogColor,
+  );
+  alpineTerrainMat.uniforms.uFogNear.value = atmosphere.fogNear;
+  alpineTerrainMat.uniforms.uFogFar.value = atmosphere.fogFar;
+  ctx.root.add(new THREE.Mesh(terrainGeo, alpineTerrainMat));
+
+  // Dramatic Ring of Towering Jagged Snow-Capped Alps Peaks
+  const alpsRockMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x6e7f94,
+      roughness: 0.86,
+      flatShading: true,
+    }),
+  );
+  const alpsShadowRockMat = ctx.track(
+    new THREE.MeshStandardMaterial({
+      color: 0x566980,
+      roughness: 0.88,
+      flatShading: true,
+    }),
+  );
+
+  const alpsPeaks = [
+    { x: -116, z: -102, r: 30, h: 64, subH: 42 },
+    { x: -72, z: -124, r: 28, h: 68, subH: 46 },
+    { x: 68, z: -126, r: 29, h: 70, subH: 48 },
+    { x: 118, z: -98, r: 32, h: 66, subH: 44 },
+    { x: -132, z: -36, r: 28, h: 56, subH: 36 },
+    { x: 132, z: -32, r: 28, h: 58, subH: 38 },
+    { x: -128, z: 34, r: 26, h: 48, subH: 32 },
+    { x: 126, z: 38, r: 26, h: 50, subH: 34 },
+    { x: -96, z: 102, r: 26, h: 44, subH: 28 },
+    { x: 96, z: 104, r: 26, h: 46, subH: 30 },
+    { x: -42, z: 128, r: 24, h: 36, subH: 24 },
+    { x: 46, z: 126, r: 24, h: 38, subH: 26 },
+  ];
+
+  for (let i = 0; i < alpsPeaks.length; i++) {
+    const pk = alpsPeaks[i];
+    const peakGroup = new THREE.Group();
+    peakGroup.position.set(pk.x, -1.5, pk.z);
+    peakGroup.lookAt(0, -1.5, 0);
+
+    // Towering main jagged alpine Matterhorn-style spire
+    const mainGeo = ctx.track(new THREE.ConeGeometry(pk.r, pk.h, 6));
+    const mainMesh = new THREE.Mesh(
+      mainGeo,
+      i % 2 === 0 ? alpsRockMat : alpsShadowRockMat,
+    );
+    mainMesh.position.y = pk.h * 0.48;
+    peakGroup.add(mainMesh);
+
+    const snowCapGeo = ctx.track(
+      new THREE.ConeGeometry(pk.r * 0.44, pk.h * 0.44, 6),
+    );
+    const snowCap = new THREE.Mesh(snowCapGeo, snowTrimMat);
+    snowCap.position.y = pk.h * 0.77;
+    peakGroup.add(snowCap);
+
+    // Secondary jagged shoulder peak for dramatic serrated Alps skyline
+    const subGeo = ctx.track(
+      new THREE.ConeGeometry(pk.r * 0.64, pk.subH, 5),
+    );
+    const subMesh = new THREE.Mesh(subGeo, alpsShadowRockMat);
+    const side = i % 2 === 0 ? 1 : -1;
+    subMesh.position.set(side * pk.r * 0.62, pk.subH * 0.46, 3.2);
+    peakGroup.add(subMesh);
+
+    const subSnowGeo = ctx.track(
+      new THREE.ConeGeometry(pk.r * 0.28, pk.subH * 0.42, 5),
+    );
+    const subSnow = new THREE.Mesh(subSnowGeo, snowTrimMat);
+    subSnow.position.set(side * pk.r * 0.62, pk.subH * 0.75, 3.2);
+    peakGroup.add(subSnow);
+
+    ctx.root.add(peakGroup);
+  }
+
+  // Distant Golden Mountaintop Sanctuary Perched on a Commanding Northern Summit Crag
+  const sanctuary = new THREE.Group();
+  sanctuary.position.set(0, -1.0, -126);
+
+  const cragGeo = ctx.track(new THREE.CylinderGeometry(18, 34, 24, 7));
+  const crag = new THREE.Mesh(cragGeo, alpsRockMat);
+  crag.position.y = 12;
+  sanctuary.add(crag);
+
+  const cragSnowGeo = ctx.track(new THREE.CylinderGeometry(18.6, 22, 3.2, 7));
+  const cragSnow = new THREE.Mesh(cragSnowGeo, snowTrimMat);
+  cragSnow.position.y = 23.2;
+  sanctuary.add(cragSnow);
+
+  const terrace1Geo = ctx.track(new THREE.BoxGeometry(30, 6.2, 14));
+  const terrace1 = new THREE.Mesh(terrace1Geo, paleGraniteMat);
+  terrace1.position.y = 27.6;
+  const terrace2Geo = ctx.track(new THREE.BoxGeometry(19, 6.8, 11));
+  const terrace2 = new THREE.Mesh(terrace2Geo, alpineGraniteMat);
+  terrace2.position.y = 33.8;
+  const sanctDomeGeo = ctx.track(
+    new THREE.SphereGeometry(6.2, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+  );
+  const sanctDome = new THREE.Mesh(sanctDomeGeo, summitGoldMat);
+  sanctDome.position.y = 37.2;
+  const sanctSpireGeo = ctx.track(new THREE.ConeGeometry(1.1, 8.5, 6));
+  const sanctSpire = new THREE.Mesh(sanctSpireGeo, summitGoldMat);
+  sanctSpire.position.y = 46.2;
+  sanctuary.add(terrace1, terrace2, sanctDome, sanctSpire);
+
+  const belfryGeo = ctx.track(new THREE.CylinderGeometry(1.9, 2.5, 16, 8));
+  const belfryCapGeo = ctx.track(new THREE.ConeGeometry(2.5, 6.2, 8));
+  for (const side of [-1, 1]) {
+    const belfry = new THREE.Mesh(belfryGeo, paleGraniteMat);
+    belfry.position.set(side * 16.5, 34.0, 1.8);
+    const cap = new THREE.Mesh(belfryCapGeo, summitGoldMat);
+    cap.position.set(side * 16.5, 44.8, 1.8);
+    sanctuary.add(belfry, cap);
+  }
+
+  const sanctHaloMat = ctx.track(
+    new THREE.SpriteMaterial({
+      map: ctx.glowTex,
+      color: 0xffe8a6,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const sanctHalo = new THREE.Sprite(sanctHaloMat);
+  sanctHalo.position.set(0, 41.5, 2.5);
+  sanctHalo.scale.set(28, 28, 1);
+  sanctuary.add(sanctHalo);
+  ctx.root.add(sanctuary);
+
+  // Drifting Translucent Low Mountain Cloud Banks gliding below the snow-capped peaks
+  const cloudPuffGeo = ctx.track(new THREE.SphereGeometry(1.0, 10, 8));
+  const cloudBanks: Array<{
+    group: THREE.Group;
+    orbitRadius: number;
+    angle: number;
+    speed: number;
+    baseY: number;
+  }> = [];
+
+  const cloudMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      color: 0xf7fbff,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    }),
+  );
+  const cloudSpriteMat = ctx.track(
+    new THREE.SpriteMaterial({
+      map: ctx.glowTex,
+      color: 0xf6fbff,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    }),
+  );
+
+  for (let i = 0; i < 16; i++) {
+    const angle = (i / 16) * Math.PI * 2 + (i % 3) * 0.08;
+    const orbitRadius = 72 + (i % 4) * 14;
+    const baseY = 8.5 + (i % 4) * 3.8;
+    const cloudGroup = new THREE.Group();
+
+    // Soft elongated layered cloud puffs + translucent mist sprite core
+    for (let k = -1; k <= 1; k++) {
+      const puff = new THREE.Mesh(cloudPuffGeo, cloudMat);
+      puff.position.set(k * 7.2, Math.abs(k) * -0.8, (k % 2) * 2.2);
+      puff.scale.set(
+        10.5 - Math.abs(k) * 2.4,
+        2.8 - Math.abs(k) * 0.5,
+        6.2 - Math.abs(k) * 1.1,
+      );
+      cloudGroup.add(puff);
+    }
+
+    const mistBillboard = new THREE.Sprite(cloudSpriteMat);
+    mistBillboard.scale.set(30, 10, 1);
+    cloudGroup.add(mistBillboard);
+
+    cloudGroup.position.set(
+      Math.cos(angle) * orbitRadius,
+      baseY,
+      Math.sin(angle) * orbitRadius,
+    );
+    cloudGroup.rotation.y = -angle;
+    ctx.root.add(cloudGroup);
+
+    cloudBanks.push({
+      group: cloudGroup,
+      orbitRadius,
+      angle,
+      speed: 0.018 + (i % 3) * 0.008,
+      baseY,
+    });
+  }
+
+  // Outer Alpine Foothills: Sunlit Pine Groves & Pale Granite Boulders
+  const outerRockGeo = ctx.track(new THREE.DodecahedronGeometry(1.65, 1));
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2 + 0.12;
+    const dist = ARENA_RADIUS + 5.8 + (i % 4) * 4.0;
+    const bx = Math.cos(a) * dist;
+    const bz = Math.sin(a) * dist;
+
+    const boulder = new THREE.Mesh(
+      outerRockGeo,
+      i % 2 === 0 ? paleGraniteMat : alpineGraniteMat,
+    );
+    boulder.position.set(bx, -0.6 + (i % 3) * 0.4, bz);
+    boulder.scale.set(1.2, 0.78 + (i % 2) * 0.32, 1.05);
+    boulder.rotation.set(i * 0.35, a, i * 0.2);
+    ctx.root.add(boulder);
+
+    if (i % 2 === 0) {
+      const outerPine = createAlpinePine(
+        5.8 + (i % 3) * 1.4,
+        (i % 2 === 0 ? 1 : -1) * 0.1,
+        pineAssets,
+        ctx,
+        false,
+      );
+      outerPine.position.set(
+        Math.cos(a + 0.07) * (dist + 3.2),
+        -1.25,
+        Math.sin(a + 0.07) * (dist + 3.2),
+      );
+      ctx.root.add(outerPine);
+    }
+  }
+
+  // Soaring Mountain Eagles wheeling high over the sunlit summit
+  addCirclingBirds(6, 0x4b3626, 0x7a5c42, 1.72, 18.5, ctx);
+
+  // Sunlit Wind-Petal Drift Streaks (sweeping breeze ribbons + fluttering sunlit alpine petals)
+  const windStreakGeo = ctx.track(new THREE.PlaneGeometry(7.6, 0.24));
+  const windStreakMat = ctx.track(
+    new THREE.MeshBasicMaterial({
+      color: 0xf4faff,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  const windStreaks: Array<{
+    mesh: THREE.Mesh;
+    speed: number;
+    baseY: number;
+    phase: number;
+  }> = [];
+  for (let i = 0; i < 18; i++) {
+    const mesh = new THREE.Mesh(windStreakGeo, windStreakMat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.rotation.z = -0.28;
+    const baseY = 0.65 + Math.random() * 4.2;
+    mesh.position.set(
+      (Math.random() - 0.5) * ARENA_RADIUS * 2.3,
+      baseY,
+      (Math.random() - 0.5) * ARENA_RADIUS * 1.9,
+    );
+    ctx.root.add(mesh);
+    windStreaks.push({
+      mesh,
+      speed: 7.4 + Math.random() * 5.2,
+      baseY,
+      phase: i * 0.85,
+    });
+  }
+
+  const petalCount = 210;
+  const petalPos = new Float32Array(petalCount * 3);
+  for (let i = 0; i < petalCount; i++) {
+    const r = Math.sqrt(Math.random()) * (ARENA_RADIUS + 14);
+    const a = Math.random() * Math.PI * 2;
+    petalPos[i * 3] = Math.cos(a) * r;
+    petalPos[i * 3 + 1] = 0.4 + Math.random() * 11.5;
+    petalPos[i * 3 + 2] = Math.sin(a) * r;
+  }
+  const petalGeo = ctx.track(new THREE.BufferGeometry());
+  petalGeo.setAttribute('position', new THREE.BufferAttribute(petalPos, 3));
+  const petalMat = ctx.track(
+    new THREE.PointsMaterial({
+      color: 0xfff1be,
+      size: 0.28,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const petalPoints = new THREE.Points(petalGeo, petalMat);
+  ctx.root.add(petalPoints);
+
+  // Per-frame Alpine Valley updater
+  ctx.customUpdaters.push((dt, animTime) => {
+    alpineTerrainMat.uniforms.uTime.value = animTime;
+
+    springWaterMesh.rotation.z += dt * 0.12;
+    springShimmerMesh.scale.setScalar(1 + Math.sin(animTime * 2.1) * 0.02);
+
+    for (const cb of cloudBanks) {
+      cb.angle += cb.speed * dt;
+      cb.group.position.set(
+        Math.cos(cb.angle) * cb.orbitRadius,
+        cb.baseY + Math.sin(animTime * 0.55 + cb.angle * 3.0) * 0.85,
+        Math.sin(cb.angle) * cb.orbitRadius,
+      );
+      cb.group.rotation.y = -cb.angle;
+    }
+
+    for (const streak of windStreaks) {
+      streak.mesh.position.x += streak.speed * dt;
+      streak.mesh.position.z += streak.speed * 0.28 * dt;
+      streak.mesh.position.y =
+        streak.baseY + Math.sin(animTime * 2.8 + streak.phase) * 0.24;
+      if (streak.mesh.position.x > ARENA_RADIUS + 16) {
+        streak.mesh.position.x = -(ARENA_RADIUS + 16);
+        streak.mesh.position.z = (Math.random() - 0.5) * ARENA_RADIUS * 1.9;
+      }
+    }
+
+    const pos = petalPoints.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      let x = pos.getX(i) + dt * (2.6 + (i % 5) * 0.45);
+      let y =
+        pos.getY(i) +
+        dt * (-0.32 + Math.sin(animTime * 2.2 + i * 0.6) * 0.65);
+      let z = pos.getZ(i) + dt * (0.72 + Math.cos(animTime * 1.7 + i) * 0.25);
+      if (x > ARENA_RADIUS + 15) x = -(ARENA_RADIUS + 15);
+      if (y < 0.35) y = 11.4;
+      if (y > 12.2) y = 0.5;
+      if (z > ARENA_RADIUS + 15) z = -(ARENA_RADIUS + 15);
+      pos.setXYZ(i, x, y, z);
+    }
+    pos.needsUpdate = true;
+  });
+}
+

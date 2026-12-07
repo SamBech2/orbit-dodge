@@ -15,12 +15,17 @@ import {
   getGlowSpriteTexture,
 } from '../game/textures';
 import type { BiomeId, EnemyKind } from '../game/types';
+import { buildAlpineEnemyRig, buildGaleStriderRig } from './alpineModels';
 import {
   buildGildedViperRig,
   buildRelicScorpionRig,
   buildShadowJackalRig,
 } from './beastModels';
 import { createJourneyClothMaterial } from './clothShader';
+import {
+  buildCanopyStalkerRig,
+  buildRainforestEnemyRig,
+} from './rainforestModels';
 import { buildPirateShipRig, buildWaterworldEnemyRig } from './shipModels';
 import { buildFrostWardenRig, buildTundraEnemyRig } from './tundraModels';
 
@@ -1267,6 +1272,10 @@ export function buildHeroRigForBiome(biomeId: BiomeId): CharacterRig {
   switch (biomeId) {
     case 'tundra':
       return buildFrostWardenRig();
+    case 'rainforest':
+      return buildCanopyStalkerRig();
+    case 'alpine':
+      return buildGaleStriderRig();
     case 'waterworld':
       return buildPirateShipRig();
     default:
@@ -1281,6 +1290,10 @@ export function buildEnemyRigForBiome(
   switch (biomeId) {
     case 'tundra':
       return buildTundraEnemyRig(kind);
+    case 'rainforest':
+      return buildRainforestEnemyRig(kind);
+    case 'alpine':
+      return buildAlpineEnemyRig(kind);
     case 'waterworld':
       return buildWaterworldEnemyRig(kind);
     default:

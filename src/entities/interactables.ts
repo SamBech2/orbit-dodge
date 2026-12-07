@@ -13,7 +13,7 @@ import {
 } from '../game/constants';
 import { getGlowSpriteTexture } from '../game/textures';
 
-export type BlastKind = 'fire' | 'frost' | 'naval';
+export type BlastKind = 'fire' | 'frost' | 'naval' | 'venom' | 'lightning';
 
 export interface UrnBlastEvent {
   x: number;
@@ -24,12 +24,21 @@ export interface UrnBlastEvent {
   label: string;
 }
 
+export interface WindChimeEvent {
+  count: number;
+  total: number;
+  x: number;
+  z: number;
+}
+
 export interface InteractablePickupResult {
   healedEvent: boolean;
   healSpeedSurge: boolean;
   healPos: { x: number; z: number } | null;
   healLabel: string;
   healingZoneCharge: number;
+  /** Non-null when an Alpine Wind-Chime Gate is dissolved (count = 1..3) */
+  chimeEvent?: WindChimeEvent | null;
   /** Backwards-compatible alias mirroring healedEvent */
   healedLotus: boolean;
   /** Backwards-compatible alias mirroring healPos */
@@ -53,6 +62,26 @@ interface ExplosiveProp {
 
 interface OasisLotus {
   group: THREE.Group;
+  x: number;
+  z: number;
+  phase: number;
+}
+
+interface NectarOrchid {
+  group: THREE.Group;
+  core: THREE.Mesh;
+  halo: THREE.Sprite;
+  x: number;
+  z: number;
+  phase: number;
+}
+
+interface WindChimeGate {
+  group: THREE.Group;
+  ringGroup: THREE.Group;
+  innerRing: THREE.Mesh;
+  pendantGroup: THREE.Group;
+  groundRing: THREE.Mesh;
   x: number;
   z: number;
   phase: number;
@@ -120,11 +149,16 @@ const THERMAL_DRAIN_RATE = 0.35;
 const THERMAL_COOLDOWN_SECONDS = 16;
 const SALVAGE_MAX_ACTIVE = 2;
 const SALVAGE_RESPAWN_INTERVAL = 19;
+const ORCHID_RESPAWN_INTERVAL = 20;
+const WIND_CHIME_TRIO_COUNT = 3;
+const WIND_CHIME_RESPAWN_SECONDS = 14;
 
 /**
  * Manages biome-adaptive interactive arena props, healing mechanics, and relic drops:
- *  - Explosive Props: Sunstone Urns (Desert), Cryo Crystals (Tundra), Floating Powder Kegs (Waterworld)
- *  - Biome Healing: Oasis Lotus (Desert), Thermal Hot-Spring (Tundra), Salvage Repair Barrels (Waterworld)
+ *  - Explosive Props: Sunstone Urns (Desert), Cryo Crystals (Tundra), Volatile Spore Bulbs (Rainforest),
+ *    Storm Totems (Alpine), Floating Powder Kegs (Waterworld)
+ *  - Biome Healing: Oasis Lotus (Desert), Thermal Hot-Spring (Tundra), Life-Bloom Nectar Orchids (Rainforest),
+ *    Resonant Wind Shrines / Wind Chimes (Alpine), Salvage Repair Barrels (Waterworld)
  *  - Boss Relic Chests (tinted subtly with the active biome's accent palette)
  */
 export class InteractableManager {
@@ -134,15 +168,20 @@ export class InteractableManager {
   private readonly props: ExplosiveProp[] = [];
   private readonly relics: RelicChest[] = [];
   private readonly salvageBarrels: SalvageBarrel[] = [];
+  private readonly windChimes: WindChimeGate[] = [];
   private readonly effects: BlastEffect[] = [];
   private lotus: OasisLotus | null = null;
+  private orchid: NectarOrchid | null = null;
   private thermalSpringVisual: ThermalSpringVisual | null = null;
 
   private propSpawnTimer = 12;
   private lotusSpawnTimer = 20;
+  private orchidSpawnTimer = ORCHID_RESPAWN_INTERVAL;
   private salvageSpawnTimer = 15;
   private springCharge = 0;
   private springCooldown = 0;
+  private chimesCollected = 0;
+  private windChimeRespawnTimer = 0;
 
   // Core shared geometries & materials (persisted across biome switches)
   private readonly propRingGeo: THREE.RingGeometry;
@@ -152,6 +191,10 @@ export class InteractableManager {
   private readonly fireEmberMat: THREE.MeshBasicMaterial;
   private readonly frostShardMat: THREE.MeshBasicMaterial;
   private readonly waterPlumeMat: THREE.MeshBasicMaterial;
+  private readonly venomSporeMat: THREE.MeshBasicMaterial;
+  private readonly venomGoldMat: THREE.MeshBasicMaterial;
+  private readonly lightningSparkMat: THREE.MeshBasicMaterial;
+  private readonly lightningGoldMat: THREE.MeshBasicMaterial;
   private readonly healSparkMat: THREE.MeshBasicMaterial;
   private readonly steamBurstMat: THREE.MeshBasicMaterial;
 
@@ -198,6 +241,51 @@ export class InteractableManager {
   private cryoCrystalMat: THREE.MeshStandardMaterial | null = null;
   private cryoCoreMat: THREE.MeshStandardMaterial | null = null;
 
+  // Rainforest resources (Volatile Spore Bulbs & Life-Bloom Nectar Orchids)
+  private sporePedestalGeo: THREE.CylinderGeometry | null = null;
+  private sporeMossRingGeo: THREE.TorusGeometry | null = null;
+  private sporeBulbGeo: THREE.SphereGeometry | null = null;
+  private sporeCrownGeo: THREE.ConeGeometry | null = null;
+  private sporeNodeGeo: THREE.SphereGeometry | null = null;
+  private sporeCoreGeo: THREE.OctahedronGeometry | null = null;
+  private sporePedestalMat: THREE.MeshStandardMaterial | null = null;
+  private sporePodMat: THREE.MeshStandardMaterial | null = null;
+  private sporeNodeMat: THREE.MeshStandardMaterial | null = null;
+  private sporeCoreMat: THREE.MeshStandardMaterial | null = null;
+
+  private orchidLeafGeo: THREE.ConeGeometry | null = null;
+  private orchidOuterPetalGeo: THREE.ConeGeometry | null = null;
+  private orchidInnerPetalGeo: THREE.ConeGeometry | null = null;
+  private orchidCoreGeo: THREE.OctahedronGeometry | null = null;
+  private orchidBeamGeo: THREE.CylinderGeometry | null = null;
+  private orchidEmeraldMat: THREE.MeshStandardMaterial | null = null;
+  private orchidMagentaMat: THREE.MeshStandardMaterial | null = null;
+  private orchidGoldMat: THREE.MeshStandardMaterial | null = null;
+  private orchidBeamMat: THREE.MeshBasicMaterial | null = null;
+  private orchidGlowMat: THREE.SpriteMaterial | null = null;
+
+  // Alpine resources (Storm Totems & Resonant Wind Chimes)
+  private totemBaseGeo: THREE.CylinderGeometry | null = null;
+  private totemShaftGeo: THREE.CylinderGeometry | null = null;
+  private totemCollarGeo: THREE.TorusGeometry | null = null;
+  private totemArcRingGeo: THREE.TorusGeometry | null = null;
+  private totemCrystalGeo: THREE.OctahedronGeometry | null = null;
+  private totemStoneMat: THREE.MeshStandardMaterial | null = null;
+  private totemGoldMat: THREE.MeshStandardMaterial | null = null;
+  private totemCrystalMat: THREE.MeshStandardMaterial | null = null;
+
+  private chimeRingGeo: THREE.TorusGeometry | null = null;
+  private chimeInnerRingGeo: THREE.TorusGeometry | null = null;
+  private chimePostGeo: THREE.CylinderGeometry | null = null;
+  private chimePendantGeo: THREE.CylinderGeometry | null = null;
+  private chimeBeamGeo: THREE.CylinderGeometry | null = null;
+  private chimeGroundRingGeo: THREE.RingGeometry | null = null;
+  private chimeGoldMat: THREE.MeshStandardMaterial | null = null;
+  private chimeWindMat: THREE.MeshStandardMaterial | null = null;
+  private chimeBeamMat: THREE.MeshBasicMaterial | null = null;
+  private chimeGroundRingMat: THREE.MeshBasicMaterial | null = null;
+  private chimeGlowMat: THREE.SpriteMaterial | null = null;
+
   // Waterworld resources
   private kegBodyGeo: THREE.LatheGeometry | null = null;
   private kegHoopGeo: THREE.TorusGeometry | null = null;
@@ -233,6 +321,10 @@ export class InteractableManager {
     this.fireEmberMat = new THREE.MeshBasicMaterial({ color: 0xffad42 });
     this.frostShardMat = new THREE.MeshBasicMaterial({ color: 0x9ef6ff });
     this.waterPlumeMat = new THREE.MeshBasicMaterial({ color: 0xc2f8ff });
+    this.venomSporeMat = new THREE.MeshBasicMaterial({ color: 0x9eff4f });
+    this.venomGoldMat = new THREE.MeshBasicMaterial({ color: 0xffe26a });
+    this.lightningSparkMat = new THREE.MeshBasicMaterial({ color: 0x7ae2ff });
+    this.lightningGoldMat = new THREE.MeshBasicMaterial({ color: 0xfff094 });
     this.healSparkMat = new THREE.MeshBasicMaterial({ color: 0x72f5c8 });
     this.steamBurstMat = new THREE.MeshBasicMaterial({
       color: 0xe6fbff,
@@ -323,9 +415,12 @@ export class InteractableManager {
 
     this.propSpawnTimer = 12;
     this.lotusSpawnTimer = 20;
+    this.orchidSpawnTimer = ORCHID_RESPAWN_INTERVAL;
     this.salvageSpawnTimer = 15;
     this.springCharge = 0;
     this.springCooldown = 0;
+    this.chimesCollected = 0;
+    this.windChimeRespawnTimer = 0;
 
     if (this.thermalSpringVisual) {
       this.thermalSpringVisual.chargeDisc.scale.setScalar(0.01);
@@ -336,6 +431,11 @@ export class InteractableManager {
     // Seed 4 biome-specific explosive props cleanly at run start
     for (let i = 0; i < 4; i++) {
       this.trySpawnExplosiveProp(0, 0);
+    }
+
+    // Seed initial trio of Resonant Wind-Chime Gate Rings for Alpine Valley
+    if (this.biome.healingStyle === 'windShrine') {
+      this.spawnWindChimeTrio(0, 0);
     }
   }
 
@@ -406,7 +506,7 @@ export class InteractableManager {
 
   /**
    * Detonates any explosive props caught inside a shockwave radius
-   * (enables chain reactions across urns, cryo crystals, and powder kegs).
+   * (enables chain reactions across urns, cryo crystals, spore bulbs, storm totems & powder kegs).
    */
   public detonateUrnsInRadius(
     cx: number,
@@ -459,6 +559,19 @@ export class InteractableManager {
       } else if (p.kind === 'frost') {
         p.coreMesh.rotation.y += dt * 2.6;
         p.coreMesh.position.y = 1.62 + Math.sin(p.phase * 3.6) * 0.09;
+      } else if (p.kind === 'venom') {
+        // Organic pulsing bioluminescent spore bulb throb
+        const breathe = 1 + Math.sin(p.phase * 4.8) * 0.085;
+        p.visual.scale.set(breathe, 1 / Math.sqrt(breathe), breathe);
+        p.coreMesh.rotation.y += dt * 2.4;
+        p.coreMesh.position.y = 1.54 + Math.sin(p.phase * 4.2) * 0.07;
+      } else if (p.kind === 'lightning') {
+        // Crackling storm crystal spinning atop carved alpine obelisk
+        p.coreMesh.rotation.y += dt * 4.2;
+        p.coreMesh.rotation.x = Math.sin(p.phase * 5.2) * 0.24;
+        p.coreMesh.position.y = 1.72 + Math.sin(p.phase * 4.6) * 0.08;
+        const crackle = 0.94 + Math.sin(p.phase * 15) * 0.12;
+        p.coreMesh.scale.setScalar(crackle);
       } else {
         p.coreMesh.rotation.y += dt * 2.0;
       }
@@ -470,6 +583,7 @@ export class InteractableManager {
     let healPos: { x: number; z: number } | null = null;
     let healLabel = '';
     let healingZoneCharge = 0;
+    let chimeEvent: WindChimeEvent | null = null;
 
     if (this.biome.healingStyle === 'thermalSpring') {
       const springRes = this.updateThermalSpring(playerX, playerZ, dt);
@@ -489,6 +603,30 @@ export class InteractableManager {
       healSpeedSurge = salvageRes.healed;
       healPos = salvageRes.pos;
       healLabel = salvageRes.label;
+    } else if (this.biome.healingStyle === 'nectarOrchid') {
+      const orchidRes = this.updateNectarOrchid(
+        playerX,
+        playerZ,
+        playerRadius,
+        dt,
+      );
+      healedEvent = orchidRes.healed;
+      healSpeedSurge = orchidRes.healed;
+      healPos = orchidRes.pos;
+      healLabel = orchidRes.label;
+    } else if (this.biome.healingStyle === 'windShrine') {
+      const windRes = this.updateWindShrines(
+        playerX,
+        playerZ,
+        playerRadius,
+        dt,
+      );
+      healedEvent = windRes.healed;
+      healSpeedSurge = windRes.healed;
+      healPos = windRes.pos;
+      healLabel = windRes.label;
+      healingZoneCharge = windRes.charge;
+      chimeEvent = windRes.chimeEvent;
     } else {
       const lotusRes = this.updateOasisLotus(
         playerX,
@@ -526,7 +664,7 @@ export class InteractableManager {
       }
     }
 
-    // 4. Update blast rings, shatter shards, water plumes & steam bursts
+    // 4. Update blast rings, shatter shards, spores, sparks, water plumes & steam bursts
     for (let i = this.effects.length - 1; i >= 0; i--) {
       const fx = this.effects[i];
       fx.life -= dt;
@@ -559,6 +697,7 @@ export class InteractableManager {
       healPos,
       healLabel,
       healingZoneCharge,
+      chimeEvent,
       healedLotus: healedEvent,
       lotusPos: healPos,
       collectedRelic,
@@ -567,13 +706,18 @@ export class InteractableManager {
   }
 
   private getActiveBlastMeta(): { kind: BlastKind; label: string } {
-    if (this.biome.id === 'tundra') {
-      return { kind: 'frost', label: 'CRYO SHATTER!' };
+    switch (this.biome.id) {
+      case 'tundra':
+        return { kind: 'frost', label: 'CRYO SHATTER!' };
+      case 'waterworld':
+        return { kind: 'naval', label: 'KEG BLAST!' };
+      case 'rainforest':
+        return { kind: 'venom', label: 'SPORE BURST!' };
+      case 'alpine':
+        return { kind: 'lightning', label: 'STORM SURGE!' };
+      default:
+        return { kind: 'fire', label: 'URN BLAST!' };
     }
-    if (this.biome.id === 'waterworld') {
-      return { kind: 'naval', label: 'KEG BLAST!' };
-    }
-    return { kind: 'fire', label: 'URN BLAST!' };
   }
 
   private trackDisposable<T extends Disposable>(resource: T): T {
@@ -617,6 +761,49 @@ export class InteractableManager {
     this.cryoCrystalMat = null;
     this.cryoCoreMat = null;
 
+    this.sporePedestalGeo = null;
+    this.sporeMossRingGeo = null;
+    this.sporeBulbGeo = null;
+    this.sporeCrownGeo = null;
+    this.sporeNodeGeo = null;
+    this.sporeCoreGeo = null;
+    this.sporePedestalMat = null;
+    this.sporePodMat = null;
+    this.sporeNodeMat = null;
+    this.sporeCoreMat = null;
+
+    this.orchidLeafGeo = null;
+    this.orchidOuterPetalGeo = null;
+    this.orchidInnerPetalGeo = null;
+    this.orchidCoreGeo = null;
+    this.orchidBeamGeo = null;
+    this.orchidEmeraldMat = null;
+    this.orchidMagentaMat = null;
+    this.orchidGoldMat = null;
+    this.orchidBeamMat = null;
+    this.orchidGlowMat = null;
+
+    this.totemBaseGeo = null;
+    this.totemShaftGeo = null;
+    this.totemCollarGeo = null;
+    this.totemArcRingGeo = null;
+    this.totemCrystalGeo = null;
+    this.totemStoneMat = null;
+    this.totemGoldMat = null;
+    this.totemCrystalMat = null;
+
+    this.chimeRingGeo = null;
+    this.chimeInnerRingGeo = null;
+    this.chimePostGeo = null;
+    this.chimePendantGeo = null;
+    this.chimeBeamGeo = null;
+    this.chimeGroundRingGeo = null;
+    this.chimeGoldMat = null;
+    this.chimeWindMat = null;
+    this.chimeBeamMat = null;
+    this.chimeGroundRingMat = null;
+    this.chimeGlowMat = null;
+
     this.kegBodyGeo = null;
     this.kegHoopGeo = null;
     this.kegStripeGeo = null;
@@ -651,6 +838,16 @@ export class InteractableManager {
       this.scene.remove(this.lotus.group);
       this.lotus = null;
     }
+
+    if (this.orchid) {
+      this.scene.remove(this.orchid.group);
+      this.orchid = null;
+    }
+
+    for (const c of this.windChimes) {
+      this.scene.remove(c.group);
+    }
+    this.windChimes.length = 0;
 
     for (const b of this.salvageBarrels) {
       this.scene.remove(b.group);
@@ -829,6 +1026,146 @@ export class InteractableManager {
           depthWrite: false,
         }),
       );
+    } else if (blastKind === 'venom') {
+      // Volatile Spore Bulb: mossy pedestal + bioluminescent chartreuse-jade spore pod
+      this.sporePedestalGeo = this.trackDisposable(
+        new THREE.CylinderGeometry(0.46, 0.62, 0.28, 7),
+      );
+      this.sporeMossRingGeo = this.trackDisposable(
+        new THREE.TorusGeometry(0.45, 0.085, 6, 14),
+      );
+      this.sporeBulbGeo = this.trackDisposable(
+        new THREE.SphereGeometry(0.44, 12, 10),
+      );
+      this.sporeCrownGeo = this.trackDisposable(
+        new THREE.ConeGeometry(0.18, 0.34, 5),
+      );
+      this.sporeNodeGeo = this.trackDisposable(
+        new THREE.SphereGeometry(0.11, 8, 8),
+      );
+      this.sporeCoreGeo = this.trackDisposable(
+        new THREE.OctahedronGeometry(0.21, 0),
+      );
+
+      this.sporePedestalMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0x3b5946,
+          emissive: 0x13261b,
+          emissiveIntensity: 0.28,
+          roughness: 0.82,
+          metalness: 0.06,
+        }),
+      );
+      this.sporePodMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0x5be36e,
+          emissive: 0x2eb84a,
+          emissiveIntensity: 0.78,
+          roughness: 0.3,
+          metalness: 0.1,
+        }),
+      );
+      this.sporeNodeMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0xd8ff66,
+          emissive: 0x99f229,
+          emissiveIntensity: 1.25,
+          roughness: 0.18,
+        }),
+      );
+      this.sporeCoreMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0xf0ff9c,
+          emissive: 0x7eff45,
+          emissiveIntensity: 1.4,
+          roughness: 0.14,
+        }),
+      );
+      this.propGlowMat = this.trackDisposable(
+        new THREE.SpriteMaterial({
+          map: getGlowSpriteTexture(),
+          color: 0x82ff66,
+          transparent: true,
+          opacity: 0.75,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      this.propRingMat = this.trackDisposable(
+        new THREE.MeshBasicMaterial({
+          color: 0x6ef28c,
+          transparent: true,
+          opacity: 0.46,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+    } else if (blastKind === 'lightning') {
+      // Storm Totem: carved alpine obelisk topped with crackling sky-gold storm crystal
+      this.totemBaseGeo = this.trackDisposable(
+        new THREE.CylinderGeometry(0.44, 0.58, 0.24, 6),
+      );
+      this.totemShaftGeo = this.trackDisposable(
+        new THREE.CylinderGeometry(0.22, 0.36, 1.14, 4),
+      );
+      this.totemCollarGeo = this.trackDisposable(
+        new THREE.TorusGeometry(0.28, 0.042, 6, 12),
+      );
+      this.totemArcRingGeo = this.trackDisposable(
+        new THREE.TorusGeometry(0.39, 0.026, 6, 16),
+      );
+      this.totemCrystalGeo = this.trackDisposable(
+        new THREE.OctahedronGeometry(0.27, 0),
+      );
+
+      this.totemStoneMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0x738599,
+          emissive: 0x22364a,
+          emissiveIntensity: 0.26,
+          roughness: 0.68,
+          metalness: 0.18,
+        }),
+      );
+      this.totemGoldMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0xffe07d,
+          emissive: 0xd99b26,
+          emissiveIntensity: 0.64,
+          roughness: 0.22,
+          metalness: 0.78,
+        }),
+      );
+      this.totemCrystalMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0xc2f4ff,
+          emissive: 0x52c8ff,
+          emissiveIntensity: 1.38,
+          roughness: 0.12,
+          metalness: 0.28,
+        }),
+      );
+      this.propGlowMat = this.trackDisposable(
+        new THREE.SpriteMaterial({
+          map: getGlowSpriteTexture(),
+          color: 0x78dcff,
+          transparent: true,
+          opacity: 0.78,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      this.propRingMat = this.trackDisposable(
+        new THREE.MeshBasicMaterial({
+          color: 0x7ad8ff,
+          transparent: true,
+          opacity: 0.48,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
     } else {
       // Sculpted terracotta Sunstone amphora urn profile
       const urnPts = [
@@ -973,6 +1310,137 @@ export class InteractableManager {
           opacity: 0.56,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+    } else if (this.biome.healingStyle === 'nectarOrchid') {
+      // Life-Bloom Nectar Orchid (Rainforest): emerald-gold-magenta bloom + golden canopy sunbeam
+      this.orchidLeafGeo = this.trackDisposable(
+        new THREE.ConeGeometry(0.28, 0.78, 5),
+      );
+      this.orchidOuterPetalGeo = this.trackDisposable(
+        new THREE.ConeGeometry(0.26, 0.74, 5),
+      );
+      this.orchidInnerPetalGeo = this.trackDisposable(
+        new THREE.ConeGeometry(0.19, 0.56, 5),
+      );
+      this.orchidCoreGeo = this.trackDisposable(
+        new THREE.OctahedronGeometry(0.24, 0),
+      );
+      this.orchidBeamGeo = this.trackDisposable(
+        new THREE.CylinderGeometry(0.38, 0.92, 7.2, 16, 1, true),
+      );
+
+      this.orchidEmeraldMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0x38d68a,
+          emissive: 0x168052,
+          emissiveIntensity: 0.6,
+          roughness: 0.32,
+        }),
+      );
+      this.orchidMagentaMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0xf25cc4,
+          emissive: 0xb8248c,
+          emissiveIntensity: 0.74,
+          roughness: 0.24,
+        }),
+      );
+      this.orchidGoldMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0xffe485,
+          emissive: 0xf0a82e,
+          emissiveIntensity: 0.95,
+          roughness: 0.2,
+          metalness: 0.35,
+        }),
+      );
+      this.orchidBeamMat = this.trackDisposable(
+        new THREE.MeshBasicMaterial({
+          color: 0xffeb99,
+          transparent: true,
+          opacity: 0.2,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      this.orchidGlowMat = this.trackDisposable(
+        new THREE.SpriteMaterial({
+          map: getGlowSpriteTexture(),
+          color: 0xffd082,
+          transparent: true,
+          opacity: 0.82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+    } else if (this.biome.healingStyle === 'windShrine') {
+      // Resonant Wind Shrines (Alpine): glowing golden Wind-Chime Gate Rings
+      this.chimeRingGeo = this.trackDisposable(
+        new THREE.TorusGeometry(1.08, 0.085, 8, 28),
+      );
+      this.chimeInnerRingGeo = this.trackDisposable(
+        new THREE.TorusGeometry(0.84, 0.032, 6, 24),
+      );
+      this.chimePostGeo = this.trackDisposable(
+        new THREE.CylinderGeometry(0.08, 0.13, 0.9, 6),
+      );
+      this.chimePendantGeo = this.trackDisposable(
+        new THREE.CylinderGeometry(0.035, 0.035, 0.44, 6),
+      );
+      this.chimeBeamGeo = this.trackDisposable(
+        new THREE.CylinderGeometry(0.3, 0.72, 5.4, 14, 1, true),
+      );
+      this.chimeGroundRingGeo = this.trackDisposable(
+        new THREE.RingGeometry(0.95, 1.24, 28),
+      );
+
+      this.chimeGoldMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0xffe082,
+          emissive: 0xe6a62e,
+          emissiveIntensity: 0.92,
+          roughness: 0.2,
+          metalness: 0.78,
+        }),
+      );
+      this.chimeWindMat = this.trackDisposable(
+        new THREE.MeshStandardMaterial({
+          color: 0xbaf2ff,
+          emissive: 0x5ccdff,
+          emissiveIntensity: 1.25,
+          roughness: 0.14,
+        }),
+      );
+      this.chimeBeamMat = this.trackDisposable(
+        new THREE.MeshBasicMaterial({
+          color: 0xffe694,
+          transparent: true,
+          opacity: 0.18,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      this.chimeGroundRingMat = this.trackDisposable(
+        new THREE.MeshBasicMaterial({
+          color: 0xffdf78,
+          transparent: true,
+          opacity: 0.56,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      this.chimeGlowMat = this.trackDisposable(
+        new THREE.SpriteMaterial({
+          map: getGlowSpriteTexture(),
+          color: 0xffe48a,
+          transparent: true,
+          opacity: 0.82,
+          blending: THREE.AdditiveBlending,
           depthWrite: false,
         }),
       );
@@ -1300,6 +1768,151 @@ export class InteractableManager {
     return { healed: false, pos: null, label: '' };
   }
 
+  private updateNectarOrchid(
+    playerX: number,
+    playerZ: number,
+    playerRadius: number,
+    dt: number,
+  ): {
+    healed: boolean;
+    pos: { x: number; z: number } | null;
+    label: string;
+  } {
+    if (!this.orchid) {
+      this.orchidSpawnTimer -= dt;
+      if (this.orchidSpawnTimer <= 0) {
+        this.spawnNectarOrchid();
+      }
+      return { healed: false, pos: null, label: '' };
+    }
+
+    this.orchid.phase += dt;
+    this.orchid.group.rotation.y += dt * 1.15;
+    this.orchid.group.position.y =
+      0.16 + Math.sin(this.orchid.phase * 3.1) * 0.1;
+    this.orchid.core.rotation.y -= dt * 2.5;
+    const haloScale = 2.4 + Math.sin(this.orchid.phase * 3.8) * 0.28;
+    this.orchid.halo.scale.set(haloScale, haloScale, 1);
+
+    const dx = playerX - this.orchid.x;
+    const dz = playerZ - this.orchid.z;
+    const collectDist = playerRadius + 1.1;
+    if (dx * dx + dz * dz <= collectDist * collectDist) {
+      const pos = { x: this.orchid.x, z: this.orchid.z };
+      this.scene.remove(this.orchid.group);
+      this.orchid = null;
+      this.orchidSpawnTimer = ORCHID_RESPAWN_INTERVAL;
+      this.spawnHealPickupBurst(pos.x, pos.z, 0xf27ce0);
+      return {
+        healed: true,
+        pos,
+        label: 'NECTAR ORCHID • +1 HP!',
+      };
+    }
+
+    return { healed: false, pos: null, label: '' };
+  }
+
+  private updateWindShrines(
+    playerX: number,
+    playerZ: number,
+    playerRadius: number,
+    dt: number,
+  ): {
+    healed: boolean;
+    pos: { x: number; z: number } | null;
+    label: string;
+    charge: number;
+    chimeEvent: WindChimeEvent | null;
+  } {
+    if (this.windChimes.length === 0) {
+      this.windChimeRespawnTimer -= dt;
+      if (this.windChimeRespawnTimer <= 0) {
+        this.chimesCollected = 0;
+        this.spawnWindChimeTrio(playerX, playerZ);
+      }
+      return {
+        healed: false,
+        pos: null,
+        label: '',
+        charge: this.chimesCollected / WIND_CHIME_TRIO_COUNT,
+        chimeEvent: null,
+      };
+    }
+
+    for (let i = this.windChimes.length - 1; i >= 0; i--) {
+      const c = this.windChimes[i];
+      c.phase += dt;
+      c.ringGroup.position.y = 1.38 + Math.sin(c.phase * 2.8) * 0.09;
+      c.ringGroup.rotation.y += dt * 0.65;
+      c.innerRing.rotation.z += dt * 2.6;
+      c.pendantGroup.rotation.z = Math.sin(c.phase * 4.4) * 0.18;
+      c.groundRing.scale.setScalar(0.95 + Math.sin(c.phase * 3.4) * 0.08);
+
+      const dx = playerX - c.x;
+      const dz = playerZ - c.z;
+      const collectDist = playerRadius + 1.28;
+      if (dx * dx + dz * dz <= collectDist * collectDist) {
+        const pos = { x: c.x, z: c.z };
+        this.scene.remove(c.group);
+        this.windChimes.splice(i, 1);
+        this.chimesCollected += 1;
+
+        const collectedCount = Math.min(
+          WIND_CHIME_TRIO_COUNT,
+          this.chimesCollected,
+        );
+        const chimeEvent: WindChimeEvent = {
+          count: collectedCount,
+          total: WIND_CHIME_TRIO_COUNT,
+          x: pos.x,
+          z: pos.z,
+        };
+
+        if (
+          this.chimesCollected >= WIND_CHIME_TRIO_COUNT ||
+          this.windChimes.length === 0
+        ) {
+          for (const rem of this.windChimes) {
+            this.scene.remove(rem.group);
+          }
+          this.windChimes.length = 0;
+          this.chimesCollected = 0;
+          this.windChimeRespawnTimer = WIND_CHIME_RESPAWN_SECONDS;
+          this.spawnWindHarmonyBurst(pos.x, pos.z);
+          return {
+            healed: true,
+            pos,
+            label: 'WIND HARMONY • +1 HP & GALE!',
+            charge: 0,
+            chimeEvent,
+          };
+        }
+
+        this.spawnHealPickupBurst(
+          pos.x,
+          pos.z,
+          collectedCount === 1 ? 0xffe07d : 0x7ad8ff,
+        );
+        return {
+          healed: false,
+          pos: null,
+          label: '',
+          charge: this.chimesCollected / WIND_CHIME_TRIO_COUNT,
+          chimeEvent,
+        };
+      }
+    }
+
+    return {
+      healed: false,
+      pos: null,
+      label: '',
+      charge: this.chimesCollected / WIND_CHIME_TRIO_COUNT,
+      chimeEvent: null,
+    };
+  }
+
   private detonatePropAt(index: number): UrnBlastEvent {
     const p = this.props[index];
     this.scene.remove(p.group);
@@ -1310,7 +1923,11 @@ export class InteractableManager {
         ? 'CRYO SHATTER!'
         : p.kind === 'naval'
           ? 'KEG BLAST!'
-          : 'URN BLAST!';
+          : p.kind === 'venom'
+            ? 'SPORE BURST!'
+            : p.kind === 'lightning'
+              ? 'STORM SURGE!'
+              : 'URN BLAST!';
     this.spawnBlastEffect(p.x, p.z, URN_BLAST_RADIUS, p.kind);
     return {
       x: p.x,
@@ -1329,7 +1946,15 @@ export class InteractableManager {
     kind: BlastKind,
   ): void {
     const ringColor =
-      kind === 'frost' ? 0x78f0ff : kind === 'naval' ? 0xff9438 : 0xff8c3b;
+      kind === 'frost'
+        ? 0x78f0ff
+        : kind === 'naval'
+          ? 0xff9438
+          : kind === 'venom'
+            ? 0x52f28e
+            : kind === 'lightning'
+              ? 0x6ed4ff
+              : 0xff8c3b;
     const ringMat = new THREE.MeshBasicMaterial({
       color: ringColor,
       transparent: true,
@@ -1345,17 +1970,36 @@ export class InteractableManager {
     this.scene.add(ring);
 
     const particles: BlastEffect['particles'] = [];
-    const count = kind === 'naval' ? 16 : kind === 'frost' ? 14 : 12;
+    const count =
+      kind === 'naval' || kind === 'lightning'
+        ? 16
+        : kind === 'venom'
+          ? 15
+          : kind === 'frost'
+            ? 14
+            : 12;
 
     for (let i = 0; i < count; i++) {
       const isWaterPlume = kind === 'naval' && i % 2 === 0;
+      const isSporeCloud = kind === 'venom' && i % 3 !== 0;
+      const isLightningGold = kind === 'lightning' && i % 2 === 1;
+
+      const geo = isSporeCloud ? this.steamGeo : this.emberGeo;
       const mat =
         kind === 'frost'
           ? this.frostShardMat
-          : isWaterPlume
-            ? this.waterPlumeMat
-            : this.fireEmberMat;
-      const mesh = new THREE.Mesh(this.emberGeo, mat);
+          : kind === 'venom'
+            ? isSporeCloud
+              ? this.venomSporeMat
+              : this.venomGoldMat
+            : kind === 'lightning'
+              ? isLightningGold
+                ? this.lightningGoldMat
+                : this.lightningSparkMat
+              : isWaterPlume
+                ? this.waterPlumeMat
+                : this.fireEmberMat;
+      const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(x, 0.65, z);
       if (isWaterPlume) {
         mesh.scale.setScalar(1.25);
@@ -1365,17 +2009,30 @@ export class InteractableManager {
       const a = (i / count) * Math.PI * 2 + Math.random() * 0.35;
       const spd = isWaterPlume
         ? 2.8 + Math.random() * 3.4
-        : 4.2 + Math.random() * 4.5;
+        : isSporeCloud
+          ? 3.2 + Math.random() * 3.8
+          : kind === 'lightning'
+            ? 5.0 + Math.random() * 5.0
+            : 4.2 + Math.random() * 4.5;
       const vy = isWaterPlume
         ? 7.2 + Math.random() * 3.8
-        : 4.5 + Math.random() * 3.5;
+        : isSporeCloud
+          ? 3.6 + Math.random() * 2.8
+          : 4.5 + Math.random() * 3.5;
+      const gravity = isWaterPlume
+        ? 16
+        : isSporeCloud
+          ? 6.8
+          : kind === 'lightning'
+            ? 12
+            : 14;
 
       particles.push({
         mesh,
         vx: Math.cos(a) * spd,
         vy,
         vz: Math.sin(a) * spd,
-        gravity: isWaterPlume ? 16 : 14,
+        gravity,
       });
     }
 
@@ -1383,8 +2040,8 @@ export class InteractableManager {
       ring,
       ringMat,
       particles,
-      life: 0.5,
-      maxLife: 0.5,
+      life: kind === 'venom' ? 0.62 : 0.5,
+      maxLife: kind === 'venom' ? 0.62 : 0.5,
       maxRadius,
     });
   }
@@ -1427,6 +2084,49 @@ export class InteractableManager {
       life: 0.85,
       maxLife: 0.85,
       maxRadius: radius * 1.25,
+    });
+  }
+
+  private spawnWindHarmonyBurst(x: number, z: number): void {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xffe07d,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.blastRingGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.14, z);
+    ring.scale.setScalar(0.55);
+    this.scene.add(ring);
+
+    const particles: BlastEffect['particles'] = [];
+    for (let i = 0; i < 14; i++) {
+      const mat =
+        i % 2 === 0 ? this.lightningGoldMat : this.lightningSparkMat;
+      const mesh = new THREE.Mesh(this.emberGeo, mat);
+      mesh.position.set(x, 0.85, z);
+      this.scene.add(mesh);
+      const a = (i / 14) * Math.PI * 2;
+      const spd = 3.8 + Math.random() * 2.8;
+      particles.push({
+        mesh,
+        vx: Math.cos(a) * spd,
+        vy: 4.8 + Math.random() * 2.6,
+        vz: Math.sin(a) * spd,
+        gravity: 7.5,
+      });
+    }
+
+    this.effects.push({
+      ring,
+      ringMat,
+      particles,
+      life: 0.65,
+      maxLife: 0.65,
+      maxRadius: 6.2,
     });
   }
 
@@ -1482,11 +2182,16 @@ export class InteractableManager {
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
 
-      // Avoid player, active biome hazardZone, static walls/pillars, and other props
+      // Avoid player, active biome hazardZone, static walls/pillars, wind chimes, and other props
       if ((x - playerX) ** 2 + (z - playerZ) ** 2 < 8.5 * 8.5) continue;
       if ((x - hz.x) ** 2 + (z - hz.z) ** 2 < (hz.radius + 2.5) ** 2) continue;
       if (intersectsArenaStatics(x, z, 2.0)) continue;
       if (this.props.some((u) => (u.x - x) ** 2 + (u.z - z) ** 2 < 9.5 * 9.5)) {
+        continue;
+      }
+      if (
+        this.windChimes.some((c) => (c.x - x) ** 2 + (c.z - z) ** 2 < 5.0 * 5.0)
+      ) {
         continue;
       }
 
@@ -1565,6 +2270,113 @@ export class InteractableManager {
 
         visual.add(body, hoopLow, hoopHigh, dangerStripe, fuse, coreMesh);
       } else if (
+        blastKind === 'venom' &&
+        this.sporePedestalGeo &&
+        this.sporeMossRingGeo &&
+        this.sporeBulbGeo &&
+        this.sporeCrownGeo &&
+        this.sporeNodeGeo &&
+        this.sporeCoreGeo &&
+        this.sporePedestalMat &&
+        this.sporePodMat &&
+        this.sporeNodeMat &&
+        this.sporeCoreMat
+      ) {
+        const pedestal = new THREE.Mesh(
+          this.sporePedestalGeo,
+          this.sporePedestalMat,
+        );
+        pedestal.position.y = 0.14;
+        pedestal.receiveShadow = true;
+
+        const mossRing = new THREE.Mesh(
+          this.sporeMossRingGeo,
+          this.sporePedestalMat,
+        );
+        mossRing.rotation.x = Math.PI / 2;
+        mossRing.position.y = 0.28;
+
+        const bulb = new THREE.Mesh(this.sporeBulbGeo, this.sporePodMat);
+        bulb.position.y = 0.72;
+        bulb.scale.set(1.0, 1.16, 1.0);
+        bulb.castShadow = true;
+
+        visual.add(pedestal, mossRing, bulb);
+
+        for (let s = 0; s < 5; s++) {
+          const sa = (s / 5) * Math.PI * 2;
+          const sepal = new THREE.Mesh(
+            this.sporeCrownGeo,
+            this.sporePedestalMat,
+          );
+          sepal.position.set(Math.cos(sa) * 0.36, 0.42, Math.sin(sa) * 0.36);
+          sepal.rotation.z = -Math.cos(sa) * 0.75;
+          sepal.rotation.x = Math.sin(sa) * 0.75;
+          visual.add(sepal);
+
+          const nodeAngle = sa + 0.35;
+          const node = new THREE.Mesh(this.sporeNodeGeo, this.sporeNodeMat);
+          node.position.set(
+            Math.cos(nodeAngle) * 0.39,
+            0.74 + (s % 2 === 0 ? 0.12 : -0.06),
+            Math.sin(nodeAngle) * 0.39,
+          );
+          visual.add(node);
+        }
+
+        coreMesh = new THREE.Mesh(this.sporeCoreGeo, this.sporeCoreMat);
+        coreMesh.position.y = 1.54;
+        visual.add(coreMesh);
+      } else if (
+        blastKind === 'lightning' &&
+        this.totemBaseGeo &&
+        this.totemShaftGeo &&
+        this.totemCollarGeo &&
+        this.totemArcRingGeo &&
+        this.totemCrystalGeo &&
+        this.totemStoneMat &&
+        this.totemGoldMat &&
+        this.totemCrystalMat
+      ) {
+        const base = new THREE.Mesh(this.totemBaseGeo, this.totemStoneMat);
+        base.position.y = 0.12;
+        base.receiveShadow = true;
+
+        const shaft = new THREE.Mesh(this.totemShaftGeo, this.totemStoneMat);
+        shaft.position.y = 0.78;
+        shaft.rotation.y = Math.PI / 4;
+        shaft.castShadow = true;
+        shaft.receiveShadow = true;
+
+        const collarLow = new THREE.Mesh(
+          this.totemCollarGeo,
+          this.totemGoldMat,
+        );
+        collarLow.rotation.x = Math.PI / 2;
+        collarLow.position.y = 0.46;
+
+        const collarHigh = new THREE.Mesh(
+          this.totemCollarGeo,
+          this.totemGoldMat,
+        );
+        collarHigh.rotation.x = Math.PI / 2;
+        collarHigh.position.y = 1.12;
+        collarHigh.scale.setScalar(0.84);
+
+        const arcRing = new THREE.Mesh(
+          this.totemArcRingGeo,
+          this.totemGoldMat,
+        );
+        arcRing.position.y = 1.72;
+        arcRing.rotation.x = Math.PI * 0.38;
+        arcRing.rotation.z = 0.32;
+
+        coreMesh = new THREE.Mesh(this.totemCrystalGeo, this.totemCrystalMat);
+        coreMesh.position.y = 1.72;
+        coreMesh.castShadow = true;
+
+        visual.add(base, shaft, collarLow, collarHigh, arcRing, coreMesh);
+      } else if (
         this.urnBodyGeo &&
         this.urnBandGeo &&
         this.urnCoreGeo &&
@@ -1589,7 +2401,14 @@ export class InteractableManager {
       }
 
       const halo = new THREE.Sprite(this.propGlowMat);
-      halo.position.y = blastKind === 'frost' ? 1.4 : 1.35;
+      halo.position.y =
+        blastKind === 'frost'
+          ? 1.4
+          : blastKind === 'lightning'
+            ? 1.62
+            : blastKind === 'venom'
+              ? 1.28
+              : 1.35;
       halo.scale.set(1.7, 1.7, 1);
       visual.add(halo);
 
@@ -1674,6 +2493,250 @@ export class InteractableManager {
       z,
       phase: 0,
     };
+  }
+
+  private spawnNectarOrchid(): void {
+    if (
+      !this.orchidLeafGeo ||
+      !this.orchidOuterPetalGeo ||
+      !this.orchidInnerPetalGeo ||
+      !this.orchidCoreGeo ||
+      !this.orchidBeamGeo ||
+      !this.orchidEmeraldMat ||
+      !this.orchidMagentaMat ||
+      !this.orchidGoldMat ||
+      !this.orchidBeamMat ||
+      !this.orchidGlowMat
+    ) {
+      return;
+    }
+
+    const group = new THREE.Group();
+
+    // 5 lush emerald cradle sepals around the bloom base
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const leaf = new THREE.Mesh(this.orchidLeafGeo, this.orchidEmeraldMat);
+      leaf.position.set(Math.cos(a) * 0.46, 0.14, Math.sin(a) * 0.46);
+      leaf.rotation.z = -Math.cos(a) * 1.18;
+      leaf.rotation.x = Math.sin(a) * 1.18;
+      group.add(leaf);
+    }
+
+    // 6 wide luminous magenta-rose outer orchid petals
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.2;
+      const petal = new THREE.Mesh(
+        this.orchidOuterPetalGeo,
+        this.orchidMagentaMat,
+      );
+      petal.position.set(Math.cos(a) * 0.38, 0.3, Math.sin(a) * 0.38);
+      petal.rotation.z = -Math.cos(a) * 0.88;
+      petal.rotation.x = Math.sin(a) * 0.88;
+      group.add(petal);
+    }
+
+    // 5 upright golden inner petals cradling the nectar heart
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + 0.5;
+      const inner = new THREE.Mesh(
+        this.orchidInnerPetalGeo,
+        this.orchidGoldMat,
+      );
+      inner.position.set(Math.cos(a) * 0.21, 0.44, Math.sin(a) * 0.21);
+      inner.rotation.z = -Math.cos(a) * 0.42;
+      inner.rotation.x = Math.sin(a) * 0.42;
+      group.add(inner);
+    }
+
+    const core = new THREE.Mesh(this.orchidCoreGeo, this.orchidGoldMat);
+    core.position.y = 0.56;
+
+    // Soft golden canopy sunbeam shaft illuminating the orchid bloom
+    const beam = new THREE.Mesh(this.orchidBeamGeo, this.orchidBeamMat);
+    beam.position.y = 3.6;
+
+    const halo = new THREE.Sprite(this.orchidGlowMat);
+    halo.position.y = 0.65;
+    halo.scale.set(2.4, 2.4, 1);
+
+    group.add(core, beam, halo);
+
+    // Bloom inside layout.hazardZone at a clean non-colliding point
+    const hz = this.biome.layout.hazardZone;
+    let x = hz.x;
+    let z = hz.z;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.random() * (hz.radius * 0.35);
+      const candX = hz.x + Math.cos(a) * r;
+      const candZ = hz.z + Math.sin(a) * r;
+      if (!intersectsArenaStatics(candX, candZ, 1.0)) {
+        x = candX;
+        z = candZ;
+        break;
+      }
+    }
+
+    group.position.set(x, 0.16, z);
+    this.scene.add(group);
+
+    this.orchid = {
+      group,
+      core,
+      halo,
+      x,
+      z,
+      phase: 0,
+    };
+  }
+
+  private spawnWindChimeTrio(playerX: number, playerZ: number): void {
+    if (
+      !this.chimeRingGeo ||
+      !this.chimeInnerRingGeo ||
+      !this.chimePostGeo ||
+      !this.chimePendantGeo ||
+      !this.chimeBeamGeo ||
+      !this.chimeGroundRingGeo ||
+      !this.chimeGoldMat ||
+      !this.chimeWindMat ||
+      !this.chimeBeamMat ||
+      !this.chimeGroundRingMat ||
+      !this.chimeGlowMat
+    ) {
+      return;
+    }
+
+    const baseSectorOffset = Math.random() * Math.PI * 2;
+
+    for (let idx = 0; idx < WIND_CHIME_TRIO_COUNT; idx++) {
+      let chosenX: number | null = null;
+      let chosenZ: number | null = null;
+
+      // Pass 1: well-spaced across 3 distinct arena sectors
+      for (let attempt = 0; attempt < 36; attempt++) {
+        const sectorAngle =
+          baseSectorOffset +
+          (idx / WIND_CHIME_TRIO_COUNT) * Math.PI * 2 +
+          (Math.random() - 0.5) * 0.9;
+        const dist = 12 + Math.random() * (ARENA_RADIUS - 23.5);
+        const x = Math.cos(sectorAngle) * dist;
+        const z = Math.sin(sectorAngle) * dist;
+
+        if ((x - playerX) ** 2 + (z - playerZ) ** 2 < 8.5 * 8.5) continue;
+        if (x * x + z * z < 9.5 * 9.5) continue;
+        if (intersectsArenaStatics(x, z, 2.2)) continue;
+        if (
+          this.props.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < 4.8 * 4.8)
+        ) {
+          continue;
+        }
+        if (
+          this.windChimes.some(
+            (c) => (c.x - x) ** 2 + (c.z - z) ** 2 < 12.0 * 12.0,
+          )
+        ) {
+          continue;
+        }
+
+        chosenX = x;
+        chosenZ = z;
+        break;
+      }
+
+      // Pass 2: relaxed spacing fallback (still strictly non-colliding with statics)
+      if (chosenX === null || chosenZ === null) {
+        for (let attempt = 0; attempt < 48; attempt++) {
+          const angle = Math.random() * Math.PI * 2;
+          const dist = 10 + Math.random() * (ARENA_RADIUS - 20);
+          const x = Math.cos(angle) * dist;
+          const z = Math.sin(angle) * dist;
+
+          if ((x - playerX) ** 2 + (z - playerZ) ** 2 < 5.0 * 5.0) continue;
+          if (intersectsArenaStatics(x, z, 1.9)) continue;
+          if (
+            this.windChimes.some(
+              (c) => (c.x - x) ** 2 + (c.z - z) ** 2 < 6.5 * 6.5,
+            )
+          ) {
+            continue;
+          }
+
+          chosenX = x;
+          chosenZ = z;
+          break;
+        }
+      }
+
+      if (chosenX === null || chosenZ === null) continue;
+
+      const group = new THREE.Group();
+      group.rotation.y = Math.atan2(-chosenX, -chosenZ);
+
+      // Slender golden anchor posts framing the Wind-Chime Gate Ring cleanly outside spin radius
+      const postL = new THREE.Mesh(this.chimePostGeo, this.chimeGoldMat);
+      postL.position.set(-1.28, 0.45, 0);
+      postL.castShadow = true;
+      const postR = new THREE.Mesh(this.chimePostGeo, this.chimeGoldMat);
+      postR.position.set(1.28, 0.45, 0);
+      postR.castShadow = true;
+
+      const ringGroup = new THREE.Group();
+      ringGroup.position.y = 1.38;
+
+      const outerRing = new THREE.Mesh(this.chimeRingGeo, this.chimeGoldMat);
+      outerRing.castShadow = true;
+      ringGroup.add(outerRing);
+
+      const innerRing = new THREE.Mesh(
+        this.chimeInnerRingGeo,
+        this.chimeWindMat,
+      );
+      ringGroup.add(innerRing);
+
+      // Swaying golden chime pendants hung inside the upper arch
+      const pendantGroup = new THREE.Group();
+      pendantGroup.position.y = 0.88;
+      for (let k = -1; k <= 1; k++) {
+        const rod = new THREE.Mesh(this.chimePendantGeo, this.chimeGoldMat);
+        rod.position.set(k * 0.22, -0.22 - (k === 0 ? 0.08 : 0), 0);
+        if (k === 0) {
+          rod.scale.set(1, 1.25, 1);
+        }
+        pendantGroup.add(rod);
+      }
+      ringGroup.add(pendantGroup);
+
+      const halo = new THREE.Sprite(this.chimeGlowMat);
+      halo.scale.set(2.5, 2.5, 1);
+      ringGroup.add(halo);
+
+      const beam = new THREE.Mesh(this.chimeBeamGeo, this.chimeBeamMat);
+      beam.position.y = 2.7;
+
+      const groundRing = new THREE.Mesh(
+        this.chimeGroundRingGeo,
+        this.chimeGroundRingMat,
+      );
+      groundRing.rotation.x = -Math.PI / 2;
+      groundRing.position.y = 0.06;
+
+      group.add(postL, postR, ringGroup, beam, groundRing);
+      group.position.set(chosenX, 0, chosenZ);
+      this.scene.add(group);
+
+      this.windChimes.push({
+        group,
+        ringGroup,
+        innerRing,
+        pendantGroup,
+        groundRing,
+        x: chosenX,
+        z: chosenZ,
+        phase: idx * 2.1,
+      });
+    }
   }
 
   private trySpawnSalvageBarrel(playerX: number, playerZ: number): void {
