@@ -10,115 +10,52 @@ import type { BiomeConfig } from './types';
 
 // Rocky shallow coral reef shoal tucked into the southwest ocean quadrant
 const WATERWORLD_CORAL_REEF: OasisPool = {
-  x: -16,
+  x: -17,
   z: 17,
   radius: 5.8,
   slowMultiplier: 0.88,
 };
 
-// 4 colossal Sea-Stack Archways with wide sailing channels for the Corsair galleon (radius 0.96)
-const WATER_ARCH_DIST = 20.5;
-const WATER_ARCH_SPAN = 7.4;
-const WATERWORLD_ARCHWAYS: ArenaArchway[] = [
-  -Math.PI * 0.03,
-  Math.PI * 0.47,
-  Math.PI * 0.97,
-  Math.PI * 1.47,
-].map((angle) => ({
-  x: Math.cos(angle) * WATER_ARCH_DIST,
-  z: Math.sin(angle) * WATER_ARCH_DIST,
-  rotationY: -angle + Math.PI * 0.5,
-  span: WATER_ARCH_SPAN,
-}));
+// ZERO land archways in Waterworld — open tropical high-seas battleground!
+const WATERWORLD_ARCHWAYS: ArenaArchway[] = [];
 
-// 5 sunken shipwreck hulls creating open tactical sea lanes & naval cover
+// 3 half-sunken shipwreck galleon hulls creating asymmetric naval cover channels
 const WATERWORLD_WALLS: ArenaWall[] = [
-  // NE mid-ocean sunken galleon
-  {
-    x: Math.cos(-Math.PI * 0.25) * 29.5,
-    z: Math.sin(-Math.PI * 0.25) * 29.5,
-    halfWidth: 4.8,
-    halfDepth: 1.25,
-    rotationY: Math.PI * 0.25 + Math.PI * 0.5,
-  },
-  // NW mid-ocean sunken brigantine
-  {
-    x: Math.cos(-Math.PI * 0.75) * 29.5,
-    z: Math.sin(-Math.PI * 0.75) * 29.5,
-    halfWidth: 4.8,
-    halfDepth: 1.25,
-    rotationY: Math.PI * 0.75 + Math.PI * 0.5,
-  },
-  // SE mid-ocean sunken frigate
-  {
-    x: Math.cos(Math.PI * 0.25) * 29.5,
-    z: Math.sin(Math.PI * 0.25) * 29.5,
-    halfWidth: 4.8,
-    halfDepth: 1.25,
-    rotationY: -Math.PI * 0.25 + Math.PI * 0.5,
-  },
-  // SW reef-backing sunken hull framing behind the coral shoal
-  {
-    x: Math.cos(Math.PI * 0.74) * 36.8,
-    z: Math.sin(Math.PI * 0.74) * 36.8,
-    halfWidth: 4.6,
-    halfDepth: 1.25,
-    rotationY: -Math.PI * 0.74 + Math.PI * 0.5,
-  },
-  // North-northwest outer shoal wreck
-  {
-    x: Math.cos(-Math.PI * 0.56) * 37.5,
-    z: Math.sin(-Math.PI * 0.56) * 37.5,
-    halfWidth: 4.4,
-    halfDepth: 1.2,
-    rotationY: Math.PI * 0.56 + Math.PI * 0.5,
-  },
+  { x: 24.5, z: -15.5, halfWidth: 5.0, halfDepth: 1.35, rotationY: -0.68 },
+  { x: -24.0, z: -12.5, halfWidth: 4.8, halfDepth: 1.35, rotationY: 0.72 },
+  { x: 16.5, z: 24.5, halfWidth: 5.0, halfDepth: 1.35, rotationY: 0.42 },
 ];
 
-// Jagged coral sea-stacks & floating channel buoys (3 framing the SW reef + 3 open-water markers)
+// 3 Palm-Topped Sandy Mini-Atoll Islands (solid circular colliders, rendered as tropical mini-islands!)
+export const WATERWORLD_MINI_ATOLLS: Array<{ x: number; z: number; radius: number }> = [
+  { x: -12.5, z: -20.5, radius: 3.1 },
+  { x: 21.5, z: 5.5, radius: 3.2 },
+  { x: -4.5, z: 26.5, radius: 3.0 },
+];
+
+// Coral sea-stacks & reef markers framing the SW coral shoal and outer swells
 const WATERWORLD_PROPS: Array<{
   x: number;
   z: number;
   height: number;
   lean: number;
 }> = [
-  {
-    x: WATERWORLD_CORAL_REEF.x - 5.5,
-    z: WATERWORLD_CORAL_REEF.z + 1.9,
-    height: 4.6,
-    lean: -0.18,
-  },
-  {
-    x: WATERWORLD_CORAL_REEF.x - 2.2,
-    z: WATERWORLD_CORAL_REEF.z + 5.4,
-    height: 5.2,
-    lean: 0.14,
-  },
-  {
-    x: WATERWORLD_CORAL_REEF.x + 2.8,
-    z: WATERWORLD_CORAL_REEF.z + 5.1,
-    height: 3.9,
-    lean: -0.12,
-  },
-  { x: 26.5, z: -7.5, height: 4.4, lean: 0.15 },
-  { x: -27.0, z: -8.5, height: 4.8, lean: -0.14 },
-  { x: 8.0, z: 33.0, height: 4.1, lean: 0.12 },
+  { x: WATERWORLD_CORAL_REEF.x - 5.6, z: WATERWORLD_CORAL_REEF.z + 1.8, height: 4.8, lean: -0.18 },
+  { x: WATERWORLD_CORAL_REEF.x - 2.0, z: WATERWORLD_CORAL_REEF.z + 5.6, height: 5.2, lean: 0.14 },
+  { x: WATERWORLD_CORAL_REEF.x + 3.0, z: WATERWORLD_CORAL_REEF.z + 5.2, height: 4.1, lean: -0.12 },
+  { x: 4.5, z: -31.5, height: 4.6, lean: 0.15 },
+  { x: -32.0, z: 2.5, height: 4.9, lean: -0.14 },
+  { x: 32.5, z: -4.5, height: 4.2, lean: 0.12 },
 ];
 
-// 8 floating ocean beacon lanterns marking the central lagoon & outer compass channels
+// 6 bobbing harbor channel beacon buoys marking open sea lanes
 const WATERWORLD_TORCHES: Array<{ x: number; z: number }> = [
-  ...[Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75].map(
-    (a) => ({
-      x: Math.cos(a) * 10.5,
-      z: Math.sin(a) * 10.5,
-    }),
-  ),
-  ...[Math.PI * 0.06, Math.PI * 0.56, Math.PI * 1.06, Math.PI * 1.56].map(
-    (a) => ({
-      x: Math.cos(a) * 33.5,
-      z: Math.sin(a) * 33.5,
-    }),
-  ),
+  { x: 11.5, z: -10.5 },
+  { x: -12.0, z: 4.5 },
+  { x: 8.5, z: 12.5 },
+  { x: -28.0, z: -24.5 },
+  { x: 29.0, z: 21.0 },
+  { x: -18.5, z: 31.5 },
 ];
 
 // 8 rim sea-maelstrom portals encircling the open ocean arena
@@ -134,17 +71,13 @@ const WATERWORLD_SPAWN_GATES: SpawnGate[] = Array.from(
   },
 );
 
-// 100% solid circular colliders strictly matching EVERY sea-stack arch pillar, lantern, sea-stack/buoy & portal pillar
+// 100% solid circular colliders strictly matching EVERY Mini-Atoll Island, harbor buoy, sea-stack & portal pillar
 const WATERWORLD_OBSTACLES: ArenaObstacle[] = [
-  ...WATERWORLD_ARCHWAYS.flatMap((arch) => {
-    const halfSpan = arch.span * 0.5;
-    const tx = Math.cos(arch.rotationY) * halfSpan;
-    const tz = -Math.sin(arch.rotationY) * halfSpan;
-    return [
-      { x: arch.x + tx, z: arch.z + tz, radius: 1.55 },
-      { x: arch.x - tx, z: arch.z - tz, radius: 1.55 },
-    ];
-  }),
+  ...WATERWORLD_MINI_ATOLLS.map((isl) => ({
+    x: isl.x,
+    z: isl.z,
+    radius: isl.radius,
+  })),
   ...WATERWORLD_TORCHES.map((t) => ({ x: t.x, z: t.z, radius: 0.78 })),
   ...WATERWORLD_PROPS.map((p) => ({ x: p.x, z: p.z, radius: 0.82 })),
   ...WATERWORLD_SPAWN_GATES.flatMap((gate) => {
@@ -163,10 +96,10 @@ export const WATERWORLD_BIOME: BiomeConfig = {
   id: 'waterworld',
   order: 6,
   name: 'Waterworld',
-  subtitle: 'Sunlit Coral Shoals & Sunken Shipwrecks',
+  subtitle: 'Tropical Atolls, Coral Shoals & Sunken Wrecks',
   heroName: 'Corsair Captain',
-  heroRole: 'Galleon Helmsman • Twin Broadside Cannons',
-  bossName: 'Abyssal Kraken Sovereign',
+  heroRole: 'Gilded Sloop Helmsman • Broadside Cannons',
+  bossName: 'Abyssal Kraken',
   accentHex: '#38D6C4',
   playerRadius: 0.96,
   locomotion: 'ship',

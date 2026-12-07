@@ -573,7 +573,7 @@ export class HudController {
   private populateBiomeClearModal(snapshot: HudSnapshot): void {
     this.biomeClearNameLabel.textContent = snapshot.biomeName;
     this.biomeClearScoreLabel.textContent = snapshot.score.toLocaleString();
-    this.biomeClearLevelLabel.textContent = `LV ${snapshot.level}`;
+    this.biomeClearLevelLabel.textContent = '+1 Max HP • +10% Mastery';
 
     const nextBiome = getNextBiome(snapshot.biomeId);
     if (nextBiome) {

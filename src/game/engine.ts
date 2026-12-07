@@ -148,6 +148,7 @@ export class GameEngine {
       'visibilitychange',
       this.handleVisibilityChange,
     );
+    this.audio.dispose();
     this.input.dispose();
     this.hud.dispose();
     this.showcase.dispose();
@@ -218,13 +219,25 @@ export class GameEngine {
       return;
     }
 
+    // Prestige Reset + Realm Mastery: keep cumulative score, +1 permanent Max HP (cap 8)
+    // and +10% Realm Mastery per cleared realm while crafting a fresh build for the new biome!
     this.biomeStageIndex += 1;
+    this.level = 1;
+    this.xp = 0;
+    this.xpToNext = 45;
+    this.pendingUpgrades = 0;
+    this.unlockedSolarRain = false;
+    this.unlockedBlazingChakrams = false;
+
     this.applyBiome(next, true);
     this.phase = 'playing';
     this.input.setEnabled(true);
     this.lastTimestamp = performance.now();
     this.arena.snapCameraTo(0, 0);
-    this.hud.showWaveToast(`${next.name.toUpperCase()} • WAVE 1`, false);
+    this.hud.showWaveToast(
+      `${next.name.toUpperCase()} • MASTERY +${this.biomeStageIndex * 10}%`,
+      false,
+    );
     this.audio.playWave(false);
     this.syncHud();
   }
@@ -719,7 +732,10 @@ export class GameEngine {
           );
         }
       }
-      const baseInterval = Math.max(0.48, 1.7 - (this.wave - 1) * 0.11);
+      const baseInterval = Math.max(
+        0.42,
+        (1.7 - (this.wave - 1) * 0.11) * Math.pow(0.92, this.biomeStageIndex),
+      );
       const beaconAdjusted = this.beacon.active
         ? baseInterval * 0.82
         : baseInterval;
@@ -1563,6 +1579,11 @@ export class GameEngine {
     const biomeIndex = Math.max(
       0,
       ACTIVE_BIOMES.findIndex((b) => b.id === this.currentBiome.id),
+    );
+
+    this.audio.setBiomeAmbience(
+      this.currentBiome.id,
+      this.phase === 'playing',
     );
 
     this.hud.render({

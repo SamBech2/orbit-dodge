@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ARENA_RADIUS, PALETTE } from './constants';
+import type { TerrainMode } from './types';
 
 /**
  * Custom GLSL Golden Hour Desert Terrain Shader:
@@ -933,6 +934,212 @@ export function createVolcanicTerrainMaterial(): THREE.ShaderMaterial {
     `,
   });
 }
+
+/**
+ * Bespoke organic GLSL Arena Floor Shader for each land biome (zero recolored tiles!):
+ * - desert (0): wind-rippled golden desert sand, sunlit micro-dunes, warm sandstone dust, sparkle glints
+ * - tundra (1): translucent cracked frozen glacial lake ice, deep blue frost fissures, drifting white snowbanks
+ * - rainforest (2): rich mossy jungle loam, creeping root patterns, emerald moss patches, animated dappled canopy light
+ * - alpine (3): sunlit emerald highland grass meadow, colorful wildflowers, pale gravel paths, smooth granite patches
+ * - volcanic (4): cracked dark charred basalt crust split by slowly pulsing molten magma veins & drifting ash
+ */
+export function createArenaFloorMaterial(
+  mode: TerrainMode,
+): THREE.ShaderMaterial {
+  const modeIndex =
+    mode === 'desert'
+      ? 0
+      : mode === 'tundra'
+        ? 1
+        : mode === 'rainforest'
+          ? 2
+          : mode === 'alpine'
+            ? 3
+            : 4;
+
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uMode: { value: modeIndex },
+      uTime: { value: 0.0 },
+      uArenaRadius: { value: ARENA_RADIUS },
+      uSunDir: { value: new THREE.Vector3(0.5, 0.72, -0.48).normalize() },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform int uMode;
+      uniform float uTime;
+      uniform float uArenaRadius;
+      uniform vec3 uSunDir;
+
+      varying vec3 vWorldPos;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.53);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * vnoise(p);
+          p = mat2(0.8, 0.6, -0.6, 0.8) * p * 2.02;
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec2 wp = vWorldPos.xz;
+        float dist = length(wp);
+        float edgeNorm = clamp(dist / uArenaRadius, 0.0, 1.0);
+        vec3 col = vec3(0.8);
+
+        if (uMode == 0) {
+          // DESERT: Wind-rippled sunlit sand + half-buried weathered temple stones near center
+          float duneSwell = fbm(wp * 0.065);
+          float ripple = sin(wp.x * 1.45 + wp.y * 0.85 + duneSwell * 4.8) * 0.5 + 0.5;
+          float fineGrain = vnoise(wp * 3.8);
+          vec3 sandWarm = vec3(0.93, 0.78, 0.55);
+          vec3 sandShade = vec3(0.76, 0.56, 0.39);
+          vec3 sandBright = vec3(0.98, 0.86, 0.64);
+          col = mix(sandShade, sandWarm, smoothstep(0.22, 0.82, duneSwell * 0.75 + ripple * 0.32));
+          col = mix(col, sandBright, smoothstep(0.68, 0.96, ripple) * 0.36);
+          col += (fineGrain - 0.5) * 0.045;
+
+          // Subtle half-buried sun-bleached stone ring at inner sanctuary (r < 11)
+          float innerPlaza = 1.0 - smoothstep(7.5, 12.0, dist);
+          float stonePatch = smoothstep(0.45, 0.72, fbm(wp * 0.35 + 4.2)) * innerPlaza;
+          vec3 weatheredStone = vec3(0.84, 0.71, 0.53);
+          col = mix(col, weatheredStone, stonePatch * 0.55);
+
+          // Sparkly sunlit silica glints
+          float glint = step(0.92, hash21(floor(wp * 2.6))) * smoothstep(0.5, 1.0, ripple);
+          col += vec3(1.0, 0.93, 0.72) * glint * 0.25;
+        } else if (uMode == 1) {
+          // FROZEN TUNDRA: Cracked translucent blue frozen lake ice + drifting white snowbanks
+          float n1 = fbm(wp * 0.075);
+          float n2 = fbm(wp * 0.22 + vec2(3.1, -2.4));
+          vec3 deepIce = vec3(0.32, 0.60, 0.82);
+          vec3 clearIce = vec3(0.64, 0.85, 0.96);
+          vec3 snowBank = vec3(0.93, 0.97, 1.00);
+
+          // Crisp glacial ice fracture network
+          vec2 warp = wp * 0.24 + vec2(n1, n2) * 1.4;
+          float crackA = 1.0 - abs(sin(warp.x + sin(warp.y * 1.3)));
+          float crackB = 1.0 - abs(sin(warp.y * 1.2 - cos(warp.x * 1.15)));
+          float cracks = pow(max(crackA, crackB), 14.0);
+
+          col = mix(deepIce, clearIce, smoothstep(0.25, 0.78, n1 * 0.65 + n2 * 0.35));
+          // White frost crack lines gleaming inside the lake ice
+          col = mix(col, vec3(0.95, 0.99, 1.0), cracks * 0.72);
+          // Organic wind-blown snowbanks accumulating toward outer edges & drifts
+          float snowMask = smoothstep(0.46, 0.74, n1 * 0.75 + edgeNorm * 0.48);
+          float sastrugi = sin(wp.x * 1.1 - wp.y * 0.65 + n2 * 3.0) * 0.04;
+          col = mix(col, snowBank + sastrugi, snowMask);
+        } else if (uMode == 2) {
+          // DENSE RAINFOREST: Rich mossy jungle loam, creeping vine-roots & dappled canopy sunlight
+          float loamN = fbm(wp * 0.085);
+          float mossN = fbm(wp * 0.21 + vec2(7.3, -4.1));
+          vec3 wetSoil = vec3(0.24, 0.21, 0.14);
+          vec3 deepMoss = vec3(0.15, 0.38, 0.19);
+          vec3 brightMoss = vec3(0.29, 0.56, 0.24);
+          vec3 rootWood = vec3(0.32, 0.22, 0.13);
+
+          col = mix(wetSoil, deepMoss, smoothstep(0.24, 0.68, loamN));
+          col = mix(col, brightMoss, smoothstep(0.52, 0.85, mossN) * 0.78);
+
+          // Creeping organic tree-root veins spreading across the jungle floor
+          vec2 rWarp = wp * 0.18 + vec2(loamN, mossN) * 2.1;
+          float rootLine = pow(max(1.0 - abs(sin(rWarp.x * 0.9 + sin(rWarp.y))), 0.0), 12.0);
+          col = mix(col, rootWood, rootLine * 0.45);
+
+          // Animated golden-emerald dappled sunlight filtering through swaying jungle canopy
+          float canopyDapple = fbm(wp * 0.15 + vec2(uTime * 0.06, -uTime * 0.04));
+          float sunSpots = smoothstep(0.54, 0.78, canopyDapple);
+          col += vec3(0.22, 0.26, 0.10) * sunSpots;
+        } else if (uMode == 3) {
+          // ALPINE VALLEY: Sunlit highland grass meadow, wildflowers, gravel trail & granite patches
+          float meadowN = fbm(wp * 0.075);
+          float detailN = fbm(wp * 0.28 + vec2(-5.2, 2.7));
+          vec3 lushGrass = vec3(0.32, 0.62, 0.29);
+          vec3 sunlitGrass = vec3(0.52, 0.74, 0.34);
+          vec3 granite = vec3(0.64, 0.67, 0.70);
+          vec3 trailDirt = vec3(0.68, 0.62, 0.50);
+
+          col = mix(lushGrass, sunlitGrass, smoothstep(0.28, 0.76, meadowN));
+          // Winding pale alpine footpath loop around r ≈ 16
+          float pathDist = abs(dist - 16.0 - sin(atan(wp.y, wp.x) * 3.0) * 3.2);
+          float pathMask = 1.0 - smoothstep(1.2, 3.2, pathDist);
+          col = mix(col, trailDirt, pathMask * 0.58);
+          // Smooth granite outcrops near the outer edge & rocky patches
+          float rockMask = smoothstep(0.64, 0.82, detailN * 0.75 + edgeNorm * 0.32);
+          col = mix(col, granite, rockMask * 0.82);
+
+          // Tiny colorful alpine wildflowers scattered across the grass (buttercup gold, sky-blue, white)
+          vec2 cell = floor(wp * 1.65);
+          vec2 fCell = fract(wp * 1.65) - 0.5;
+          float rnd = hash21(cell);
+          float dotMask = smoothstep(0.22, 0.06, length(fCell)) * (1.0 - rockMask) * (1.0 - pathMask);
+          if (rnd > 0.87) {
+            col = mix(col, vec3(0.99, 0.86, 0.25), dotMask * 0.9);
+          } else if (rnd > 0.77) {
+            col = mix(col, vec3(0.98, 0.98, 1.00), dotMask * 0.85);
+          } else if (rnd > 0.70) {
+            col = mix(col, vec3(0.56, 0.76, 0.99), dotMask * 0.85);
+          }
+        } else {
+          // VOLCANIC ERUPTION: Cracked dark charred basalt crust + pulsing glowing molten lava veins!
+          float ashN = fbm(wp * 0.09);
+          float crustN = fbm(wp * 0.28 + vec2(2.4, 5.1));
+          vec3 obsidian = vec3(0.14, 0.11, 0.14);
+          vec3 basaltAsh = vec3(0.26, 0.22, 0.24);
+          col = mix(obsidian, basaltAsh, smoothstep(0.32, 0.78, ashN * 0.7 + crustN * 0.3));
+
+          // Cracked glowing magma fissure grid
+          vec2 warp = vec2(fbm(wp * 0.14), fbm(wp * 0.14 + vec2(4.2, -3.1))) * 2.4;
+          vec2 fp = wp * 0.19 + warp * 0.45;
+          float crackA = 1.0 - abs(sin(fp.x + sin(fp.y * 1.3)));
+          float crackB = 1.0 - abs(sin(fp.y * 1.15 - cos(fp.x * 1.2)));
+          float fissure = pow(max(crackA, crackB), 10.0);
+          float halo = pow(max(crackA, crackB), 3.4);
+
+          float pulse = 0.76 + 0.24 * sin(uTime * 2.4 - dist * 0.14 + ashN * 4.0);
+          vec3 lavaRed = vec3(0.96, 0.28, 0.05);
+          vec3 lavaHot = vec3(1.00, 0.78, 0.24);
+          col += lavaRed * halo * 0.28 * pulse;
+          col = mix(col, mix(lavaRed, lavaHot, smoothstep(0.35, 0.9, fissure)), clamp(fissure * 1.15 * pulse, 0.0, 1.0));
+        }
+
+        // Subtle rim bevel darkening right at arena boundary so playable edge reads crisply
+        float rimFade = smoothstep(0.90, 1.0, edgeNorm);
+        col *= mix(1.0, 0.76, rimFade);
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
 
 
 

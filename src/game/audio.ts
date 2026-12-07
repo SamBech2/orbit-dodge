@@ -1,12 +1,34 @@
 import { MUTED_STORAGE_KEY } from './constants';
-import type { AttackStyle } from './types';
+import type { AttackStyle, BiomeId } from './types';
 
+interface AmbienceNodes {
+  source: AudioBufferSourceNode;
+  filter: BiquadFilterNode;
+  gain: GainNode;
+  lfo?: OscillatorNode;
+  lfoGain?: GainNode;
+}
+
+/**
+ * Layered procedural WebAudio sound engine with reliable gesture unlocking,
+ * punchy compressed SFX (noise bursts + pitched sweeps), and subtle per-biome
+ * procedural ambient soundscapes (wind, surf, rain, volcanic rumble).
+ */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
+  private activeBiome: BiomeId = 'desert';
+  private ambience: AmbienceNodes | null = null;
+  private ambiencePlaying = false;
 
   constructor() {
     this.muted = this.loadMuted();
+    // Auto-unlock on any first user gesture across mouse, touch, or keyboard
+    window.addEventListener('pointerdown', this.handleGestureUnlock, { passive: true });
+    window.addEventListener('touchstart', this.handleGestureUnlock, { passive: true });
+    window.addEventListener('keydown', this.handleGestureUnlock, { passive: true });
   }
 
   public isMuted(): boolean {
@@ -16,6 +38,20 @@ export class SoundEngine {
   public toggleMute(): boolean {
     this.muted = !this.muted;
     this.saveMuted(this.muted);
+    if (this.muted) {
+      this.stopAmbience();
+      if (this.masterGain && this.ctx) {
+        this.masterGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.04);
+      }
+    } else {
+      this.unlock();
+      if (this.masterGain && this.ctx) {
+        this.masterGain.gain.setTargetAtTime(0.82, this.ctx.currentTime, 0.04);
+      }
+      if (this.ambiencePlaying) {
+        this.startAmbience(this.activeBiome);
+      }
+    }
     return this.muted;
   }
 
@@ -26,307 +62,228 @@ export class SoundEngine {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext })
           .webkitAudioContext;
-      if (AudioCtx) {
-        this.ctx = new AudioCtx();
-      }
+      if (!AudioCtx) return;
+      this.ctx = new AudioCtx();
+
+      const compressor = this.ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-16, this.ctx.currentTime);
+      compressor.ratio.setValueAtTime(4, this.ctx.currentTime);
+      compressor.connect(this.ctx.destination);
+
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.setValueAtTime(0.82, this.ctx.currentTime);
+      this.masterGain.connect(compressor);
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().then(() => {
+        if (this.ambiencePlaying && !this.ambience && !this.muted) {
+          this.startAmbience(this.activeBiome);
+        }
+      });
+    } else if (this.ambiencePlaying && !this.ambience) {
+      this.startAmbience(this.activeBiome);
+    }
+  }
+
+  public setBiomeAmbience(biomeId: BiomeId, active: boolean): void {
+    this.activeBiome = biomeId;
+    this.ambiencePlaying = active;
+    if (!active || this.muted) {
+      this.stopAmbience();
+      return;
+    }
+    this.startAmbience(biomeId);
+  }
+
+  public dispose(): void {
+    window.removeEventListener('pointerdown', this.handleGestureUnlock);
+    window.removeEventListener('touchstart', this.handleGestureUnlock);
+    window.removeEventListener('keydown', this.handleGestureUnlock);
+    this.stopAmbience();
+    if (this.ctx) {
+      void this.ctx.close();
+      this.ctx = null;
     }
   }
 
   public playShoot(boosted = false): void {
-    this.tone({
-      type: 'triangle',
-      freqStart: boosted ? 620 : 510,
-      freqEnd: boosted ? 340 : 280,
-      duration: 0.065,
-      gain: 0.055,
-    });
+    this.playBiomeShoot('sunArrows', boosted);
   }
 
-  /**
-   * Plays a biome-tailored procedural weapon fire cue matching the active hero's attack style.
-   */
   public playBiomeShoot(style: AttackStyle, boosted = false): void {
-    const boost = boosted ? 1.16 : 1.0;
+    const b = boosted ? 1.15 : 1.0;
 
     switch (style) {
       case 'frostLances':
-        // Crisp crystalline ice chime + high glass harmonic
+        // Crisp crystalline ice-lance chime + frost hiss
         this.tone({
           type: 'sine',
-          freqStart: 1040 * boost,
-          freqEnd: 740 * boost,
-          duration: 0.085,
-          gain: 0.05,
+          freqStart: 1120 * b,
+          freqEnd: 740 * b,
+          duration: 0.11,
+          gain: 0.14,
         });
         this.tone({
-          type: 'sine',
-          freqStart: 1560 * boost,
-          freqEnd: 1180 * boost,
-          duration: 0.06,
-          gain: 0.026,
+          type: 'triangle',
+          freqStart: 1720 * b,
+          freqEnd: 1240 * b,
+          duration: 0.08,
+          gain: 0.08,
           delay: 0.012,
+        });
+        this.noise({
+          filterFreq: 3400,
+          q: 2.2,
+          duration: 0.07,
+          gain: 0.07,
         });
         return;
 
       case 'ricochetChakrams':
-        // Airy emerald spinning blade whirr (680 -> 440 -> 720 Hz)
+        // Whistling spinning blade throw
         this.tone({
           type: 'triangle',
-          freqStart: 680 * boost,
-          freqMid: 440 * boost,
-          freqEnd: 720 * boost,
-          duration: 0.095,
-          gain: 0.054,
+          freqStart: 690 * b,
+          freqMid: 430 * b,
+          freqEnd: 760 * b,
+          duration: 0.12,
+          gain: 0.14,
         });
-        this.tone({
-          type: 'sine',
-          freqStart: 1020 * boost,
-          freqEnd: 1280 * boost,
-          duration: 0.06,
-          gain: 0.018,
-          delay: 0.024,
+        this.noise({
+          filterFreq: 2100,
+          q: 2.8,
+          duration: 0.085,
+          gain: 0.075,
         });
         return;
 
       case 'chainLightning':
-        // Sharp electric zing at light gain + crisp spark snap
+        // Crackling storm-spear arc
         this.tone({
           type: 'sawtooth',
-          freqStart: 1180 * boost,
-          freqEnd: 380 * boost,
-          duration: 0.075,
-          gain: 0.036,
+          freqStart: 1240 * b,
+          freqEnd: 340 * b,
+          duration: 0.095,
+          gain: 0.1,
         });
-        this.tone({
-          type: 'triangle',
-          freqStart: 1760 * boost,
-          freqEnd: 820 * boost,
-          duration: 0.042,
-          gain: 0.022,
-          delay: 0.014,
+        this.noise({
+          filterFreq: 4200,
+          q: 1.5,
+          duration: 0.09,
+          gain: 0.11,
         });
         return;
 
       case 'magmaSplash':
-        // Deep molten whoosh-thump + low volcanic sub-pop
+        // Heavy molten launch thump + hiss
         this.tone({
           type: 'sawtooth',
-          freqStart: 240 * boost,
-          freqEnd: 95 * boost,
-          duration: 0.125,
-          gain: 0.055,
+          freqStart: 250 * b,
+          freqEnd: 82 * b,
+          duration: 0.16,
+          gain: 0.15,
         });
         this.tone({
           type: 'sine',
-          freqStart: 125 * boost,
-          freqEnd: 58,
-          duration: 0.11,
-          gain: 0.052,
+          freqStart: 145 * b,
+          freqEnd: 52 * b,
+          duration: 0.18,
+          gain: 0.18,
+        });
+        this.noise({
+          filterFreq: 680,
+          q: 1.1,
+          duration: 0.14,
+          gain: 0.1,
         });
         return;
 
       case 'shipBroadsides':
-        // Punchy low naval cannon boom + quick snap overtone
+        // Punchy naval cannon boom + gunpowder crack!
         this.tone({
           type: 'triangle',
-          freqStart: 145 * boost,
-          freqEnd: 42,
-          duration: 0.19,
-          gain: 0.095,
+          freqStart: 160 * b,
+          freqEnd: 38 * b,
+          duration: 0.24,
+          gain: 0.24,
+          attack: 0.005,
         });
-        this.tone({
-          type: 'sawtooth',
-          freqStart: 540 * boost,
-          freqEnd: 160,
-          duration: 0.048,
-          gain: 0.04,
+        this.noise({
+          filterFreq: 520,
+          q: 0.8,
+          duration: 0.22,
+          gain: 0.22,
+        });
+        this.noise({
+          filterFreq: 2400,
+          q: 1.6,
+          duration: 0.06,
+          gain: 0.11,
         });
         return;
 
       case 'sunArrows':
       default:
-        // Warm golden bow twang (510 -> 280 Hz)
+        // Warm taut Sun-Bow twang + sunlit string whoosh
         this.tone({
           type: 'triangle',
-          freqStart: 510 * boost,
-          freqEnd: 280 * boost,
-          duration: 0.068,
-          gain: 0.055,
+          freqStart: 540 * b,
+          freqEnd: 260 * b,
+          duration: 0.095,
+          gain: 0.14,
         });
-        return;
-    }
-  }
-
-  /**
-   * Plays defensive block feedback: crystal shatter chime (Frost Aegis) vs metallic clang (Hull Plating).
-   */
-  public playAegisBlock(kind: 'frost' | 'hull'): void {
-    if (kind === 'frost') {
-      const shards = [1174.66, 1567.98, 2093.0];
-      shards.forEach((freq, i) => {
-        this.tone({
-          type: 'sine',
-          freqStart: freq,
-          freqEnd: freq * 1.08,
-          duration: 0.14,
-          gain: 0.052,
-          delay: i * 0.026,
+        this.noise({
+          filterFreq: 2600,
+          q: 2.0,
+          duration: 0.06,
+          gain: 0.065,
         });
-      });
-      this.tone({
-        type: 'triangle',
-        freqStart: 920,
-        freqEnd: 360,
-        duration: 0.12,
-        gain: 0.045,
-      });
-      return;
     }
-
-    // Heavy metallic ironclad hull clang
-    this.tone({
-      type: 'triangle',
-      freqStart: 175,
-      freqEnd: 88,
-      duration: 0.22,
-      gain: 0.095,
-    });
-    this.tone({
-      type: 'square',
-      freqStart: 465,
-      freqEnd: 420,
-      duration: 0.16,
-      gain: 0.03,
-    });
-    this.tone({
-      type: 'triangle',
-      freqStart: 712,
-      freqEnd: 640,
-      duration: 0.17,
-      gain: 0.042,
-      delay: 0.01,
-    });
-  }
-
-  /**
-   * Plays an ascending pentatonic bell chime for Alpine Resonant Wind Shrines (steps 1, 2, 3).
-   */
-  public playWindChime(step: number): void {
-    const clamped = Math.max(1, Math.min(3, Math.round(step)));
-    const notes =
-      clamped === 1
-        ? [587.33, 880.0]
-        : clamped === 2
-          ? [783.99, 1174.66]
-          : [587.33, 783.99, 987.77, 1174.66, 1567.98];
-
-    notes.forEach((freq, i) => {
-      this.tone({
-        type: 'sine',
-        freqStart: freq,
-        freqEnd: freq * 1.01,
-        duration: clamped === 3 ? 0.34 : 0.24,
-        gain: 0.06,
-        delay: i * 0.048,
-      });
-      this.tone({
-        type: 'triangle',
-        freqStart: freq * 2,
-        freqEnd: freq * 2.01,
-        duration: 0.14,
-        gain: 0.02,
-        delay: i * 0.048,
-      });
-    });
-  }
-
-  /**
-   * Plays a mythic resonant chord swell when a Wave 10 Realm Transition Portal opens.
-   */
-  public playPortalOpen(): void {
-    const chord = [220.0, 329.63, 440.0, 554.37, 659.25];
-    chord.forEach((freq, i) => {
-      this.tone({
-        type: 'sine',
-        freqStart: freq,
-        freqEnd: freq * 1.02,
-        duration: 0.68,
-        gain: 0.055,
-        delay: i * 0.065,
-        attack: 0.09,
-      });
-      this.tone({
-        type: 'triangle',
-        freqStart: freq * 1.5,
-        freqEnd: freq * 1.52,
-        duration: 0.48,
-        gain: 0.022,
-        delay: i * 0.065 + 0.03,
-        attack: 0.07,
-      });
-    });
-  }
-
-  /**
-   * Plays a luminous ascending warp chord swell when stepping through a Realm Portal.
-   */
-  public playPortalEnter(): void {
-    const chord = [261.63, 392.0, 523.25, 659.25, 783.99, 1046.5];
-    chord.forEach((freq, i) => {
-      this.tone({
-        type: 'sine',
-        freqStart: freq,
-        freqEnd: freq * 1.24,
-        duration: 0.54,
-        gain: 0.056,
-        delay: i * 0.048,
-        attack: 0.06,
-      });
-      this.tone({
-        type: 'triangle',
-        freqStart: freq * 0.5,
-        freqEnd: freq * 0.62,
-        duration: 0.45,
-        gain: 0.028,
-        delay: i * 0.048,
-        attack: 0.06,
-      });
-    });
   }
 
   public playHit(): void {
     this.tone({
-      type: 'sine',
-      freqStart: 220,
-      freqEnd: 115,
-      duration: 0.06,
-      gain: 0.06,
+      type: 'triangle',
+      freqStart: 240,
+      freqEnd: 110,
+      duration: 0.075,
+      gain: 0.14,
+    });
+    this.noise({
+      filterFreq: 1400,
+      q: 1.4,
+      duration: 0.045,
+      gain: 0.08,
     });
   }
 
   public playKill(heavy = false): void {
     this.tone({
       type: 'triangle',
-      freqStart: heavy ? 190 : 320,
-      freqEnd: heavy ? 70 : 150,
-      duration: heavy ? 0.19 : 0.1,
-      gain: heavy ? 0.11 : 0.075,
+      freqStart: heavy ? 210 : 340,
+      freqEnd: heavy ? 62 : 140,
+      duration: heavy ? 0.24 : 0.13,
+      gain: heavy ? 0.24 : 0.16,
+    });
+    this.noise({
+      filterFreq: heavy ? 700 : 1800,
+      q: 1.0,
+      duration: heavy ? 0.2 : 0.09,
+      gain: heavy ? 0.18 : 0.1,
     });
   }
 
   public playPickup(isGold = false): void {
-    const notes = isGold ? [659.25, 880, 1046.5] : [587.33, 783.99];
+    const notes = isGold ? [659.25, 880, 1174.66] : [587.33, 880];
     notes.forEach((freq, i) => {
       this.tone({
         type: 'sine',
         freqStart: freq,
         freqEnd: freq * 1.04,
-        duration: 0.09,
-        gain: 0.055,
-        delay: i * 0.04,
+        duration: 0.12,
+        gain: 0.14,
+        delay: i * 0.045,
       });
     });
   }
@@ -334,20 +291,26 @@ export class SoundEngine {
   public playPlayerHit(): void {
     this.tone({
       type: 'sawtooth',
-      freqStart: 165,
-      freqEnd: 58,
-      duration: 0.22,
-      gain: 0.09,
+      freqStart: 180,
+      freqEnd: 52,
+      duration: 0.26,
+      gain: 0.22,
+    });
+    this.noise({
+      filterFreq: 620,
+      q: 0.9,
+      duration: 0.2,
+      gain: 0.18,
     });
   }
 
   public playSniperFire(): void {
     this.tone({
       type: 'triangle',
-      freqStart: 880,
+      freqStart: 920,
       freqEnd: 310,
-      duration: 0.14,
-      gain: 0.065,
+      duration: 0.16,
+      gain: 0.15,
     });
   }
 
@@ -358,8 +321,8 @@ export class SoundEngine {
         type: 'triangle',
         freqStart: freq,
         freqEnd: freq,
-        duration: 0.22,
-        gain: 0.07,
+        duration: 0.28,
+        gain: 0.16,
         delay: i * 0.055,
       });
     });
@@ -372,25 +335,240 @@ export class SoundEngine {
         type: 'sine',
         freqStart: freq,
         freqEnd: freq * 1.06,
-        duration: 0.34,
-        gain: 0.08,
+        duration: 0.36,
+        gain: 0.17,
         delay: i * 0.035,
       });
+    });
+    this.noise({
+      filterFreq: 1100,
+      q: 1.0,
+      duration: 0.26,
+      gain: 0.12,
     });
   }
 
   public playWave(isBoss = false): void {
-    const notes = isBoss ? [261.63, 233.08, 196] : [440, 554.37];
+    const notes = isBoss ? [261.63, 233.08, 174.61] : [440, 554.37, 659.25];
     notes.forEach((freq, i) => {
       this.tone({
-        type: 'triangle',
+        type: isBoss ? 'sawtooth' : 'triangle',
         freqStart: freq,
         freqEnd: freq,
-        duration: isBoss ? 0.26 : 0.16,
-        gain: 0.075,
+        duration: isBoss ? 0.32 : 0.19,
+        gain: isBoss ? 0.16 : 0.15,
         delay: i * 0.09,
       });
     });
+  }
+
+  public playAegisBlock(kind: 'frost' | 'hull'): void {
+    if (kind === 'frost') {
+      const notes = [1480, 1980, 1180];
+      notes.forEach((freq, i) => {
+        this.tone({
+          type: 'sine',
+          freqStart: freq,
+          freqEnd: freq * 0.72,
+          duration: 0.16,
+          gain: 0.16,
+          delay: i * 0.025,
+          attack: 0.005,
+        });
+      });
+      this.noise({ filterFreq: 3800, q: 2.0, duration: 0.14, gain: 0.14 });
+      return;
+    }
+
+    this.tone({
+      type: 'triangle',
+      freqStart: 220,
+      freqEnd: 74,
+      duration: 0.22,
+      gain: 0.22,
+      attack: 0.004,
+    });
+    this.tone({
+      type: 'sawtooth',
+      freqStart: 540,
+      freqEnd: 290,
+      duration: 0.15,
+      gain: 0.12,
+      delay: 0.01,
+    });
+    this.noise({ filterFreq: 950, q: 1.4, duration: 0.14, gain: 0.14 });
+  }
+
+  public playWindChime(step: number): void {
+    const scale = [587.33, 739.99, 1174.66];
+    const idx = Math.max(0, Math.min(scale.length - 1, Math.round(step) - 1));
+    const root = scale[idx];
+    this.tone({
+      type: 'sine',
+      freqStart: root,
+      freqEnd: root * 1.01,
+      duration: 0.34,
+      gain: 0.16,
+    });
+    this.tone({
+      type: 'triangle',
+      freqStart: root * 2,
+      freqEnd: root * 1.98,
+      duration: 0.24,
+      gain: 0.09,
+      delay: 0.02,
+    });
+  }
+
+  public playPortalOpen(): void {
+    const chord = [293.66, 440, 587.33, 880, 1174.66];
+    chord.forEach((freq, i) => {
+      this.tone({
+        type: i % 2 === 0 ? 'sine' : 'triangle',
+        freqStart: freq * 0.96,
+        freqEnd: freq * 1.03,
+        duration: 0.56,
+        gain: 0.14,
+        delay: i * 0.055,
+        attack: 0.05,
+      });
+    });
+  }
+
+  public playPortalEnter(): void {
+    const chord = [392, 493.88, 587.33, 783.99, 1174.66];
+    chord.forEach((freq, i) => {
+      this.tone({
+        type: 'sine',
+        freqStart: freq,
+        freqEnd: freq * 1.12,
+        duration: 0.44,
+        gain: 0.15,
+        delay: i * 0.04,
+        attack: 0.03,
+      });
+    });
+  }
+
+  private readonly handleGestureUnlock = (): void => {
+    this.unlock();
+  };
+
+  private ensureNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer) return this.noiseBuffer;
+    const len = ctx.sampleRate * 2;
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buf;
+    return buf;
+  }
+
+  private startAmbience(biomeId: BiomeId): void {
+    this.stopAmbience();
+    if (this.muted) return;
+    if (!this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+
+    const ctx = this.ctx;
+    const source = ctx.createBufferSource();
+    source.buffer = this.ensureNoiseBuffer(ctx);
+    source.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    let lfo: OscillatorNode | undefined;
+    let lfoGain: GainNode | undefined;
+
+    // Gentle biome-specific filtered ambient noise texture
+    const presets: Record<
+      BiomeId,
+      { type: BiquadFilterType; freq: number; q: number; vol: number; lfoRate: number; lfoDepth: number }
+    > = {
+      desert: { type: 'bandpass', freq: 420, q: 1.4, vol: 0.032, lfoRate: 0.18, lfoDepth: 160 },
+      tundra: { type: 'bandpass', freq: 720, q: 2.2, vol: 0.035, lfoRate: 0.25, lfoDepth: 260 },
+      rainforest: { type: 'highpass', freq: 1400, q: 0.7, vol: 0.028, lfoRate: 0.12, lfoDepth: 220 },
+      alpine: { type: 'bandpass', freq: 580, q: 1.8, vol: 0.028, lfoRate: 0.22, lfoDepth: 180 },
+      volcanic: { type: 'lowpass', freq: 190, q: 1.2, vol: 0.055, lfoRate: 0.3, lfoDepth: 65 },
+      waterworld: { type: 'lowpass', freq: 520, q: 0.9, vol: 0.048, lfoRate: 0.16, lfoDepth: 240 },
+    };
+
+    const p = presets[biomeId];
+    filter.type = p.type;
+    filter.frequency.setValueAtTime(p.freq, ctx.currentTime);
+    filter.Q.setValueAtTime(p.q, ctx.currentTime);
+
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.linearRampToValueAtTime(p.vol, ctx.currentTime + 0.6);
+
+    lfo = ctx.createOscillator();
+    lfoGain = ctx.createGain();
+    lfo.frequency.setValueAtTime(p.lfoRate, ctx.currentTime);
+    lfoGain.gain.setValueAtTime(p.lfoDepth, ctx.currentTime);
+    lfo.connect(lfoGain);
+    lfoGain.connect(filter.frequency);
+
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    source.start();
+    lfo.start();
+    this.ambience = { source, filter, gain, lfo, lfoGain };
+  }
+
+  private stopAmbience(): void {
+    if (!this.ambience) return;
+    const amb = this.ambience;
+    this.ambience = null;
+    try {
+      amb.source.stop();
+      amb.lfo?.stop();
+      amb.source.disconnect();
+      amb.filter.disconnect();
+      amb.gain.disconnect();
+      amb.lfo?.disconnect();
+      amb.lfoGain?.disconnect();
+    } catch {
+      // Ignore already-stopped AudioNode errors
+    }
+  }
+
+  private noise(opts: {
+    filterFreq: number;
+    q: number;
+    duration: number;
+    gain: number;
+    delay?: number;
+  }): void {
+    if (this.muted) return;
+    if (!this.ctx || !this.masterGain) this.unlock();
+    const ctx = this.ctx;
+    const dest = this.masterGain;
+    if (!ctx || !dest) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+
+    const now = ctx.currentTime + (opts.delay ?? 0);
+    const src = ctx.createBufferSource();
+    src.buffer = this.ensureNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(opts.filterFreq, now);
+    filter.Q.setValueAtTime(opts.q, now);
+
+    const amp = ctx.createGain();
+    amp.gain.setValueAtTime(0.0001, now);
+    amp.gain.linearRampToValueAtTime(opts.gain, now + 0.008);
+    amp.gain.exponentialRampToValueAtTime(0.0001, now + opts.duration);
+
+    src.connect(filter);
+    filter.connect(amp);
+    amp.connect(dest);
+    src.start(now);
+    src.stop(now + opts.duration + 0.02);
   }
 
   private tone(opts: {
@@ -404,11 +582,15 @@ export class SoundEngine {
     attack?: number;
   }): void {
     if (this.muted) return;
-    if (!this.ctx) {
+    if (!this.ctx || !this.masterGain) {
       this.unlock();
     }
     const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running') return;
+    const dest = this.masterGain;
+    if (!ctx || !dest) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
 
     const now = ctx.currentTime + (opts.delay ?? 0);
     const osc = ctx.createOscillator();
@@ -432,13 +614,13 @@ export class SoundEngine {
       );
     }
 
-    const attackTime = Math.min(opts.attack ?? 0.012, opts.duration * 0.45);
+    const attackTime = Math.min(opts.attack ?? 0.01, opts.duration * 0.45);
     amp.gain.setValueAtTime(0.0001, now);
     amp.gain.linearRampToValueAtTime(opts.gain, now + attackTime);
     amp.gain.exponentialRampToValueAtTime(0.0001, now + opts.duration);
 
     osc.connect(amp);
-    amp.connect(ctx.destination);
+    amp.connect(dest);
     osc.start(now);
     osc.stop(now + opts.duration + 0.02);
   }

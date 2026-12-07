@@ -10,115 +10,52 @@ import type { BiomeConfig } from './types';
 
 // Crisp NW alpine mountain spring tucked beneath the summit ridge
 const ALPINE_SPRING: OasisPool = {
-  x: -17,
-  z: -15.5,
-  radius: 5.2,
+  x: -18.5,
+  z: -16.0,
+  radius: 5.4,
   slowMultiplier: 0.92,
 };
 
-// 4 towering granite wind-arches framing breezy summit lanes
-const ALPINE_ARCH_DIST = 19.2;
-const ALPINE_ARCH_SPAN = 7.0;
+// ONLY 2 weathered mountain pass stone arches on diagonal NE & SW trails
 const ALPINE_ARCHWAYS: ArenaArchway[] = [
-  Math.PI * 0.08,
-  Math.PI * 0.58,
-  Math.PI * 1.08,
-  Math.PI * 1.58,
-].map((angle) => ({
-  x: Math.cos(angle) * ALPINE_ARCH_DIST,
-  z: Math.sin(angle) * ALPINE_ARCH_DIST,
-  rotationY: -angle + Math.PI * 0.5,
-  span: ALPINE_ARCH_SPAN,
-}));
-
-// 5 weathered granite summit walls keeping wide (>= 3.0u) open wind-swept passages
-const ALPINE_WALLS: ArenaWall[] = [
-  // NE mid-summit granite wall
-  {
-    x: Math.cos(-Math.PI * 0.24) * 28.5,
-    z: Math.sin(-Math.PI * 0.24) * 28.5,
-    halfWidth: 4.5,
-    halfDepth: 1.15,
-    rotationY: Math.PI * 0.24 + Math.PI * 0.5,
-  },
-  // SE mid-summit granite wall
-  {
-    x: Math.cos(Math.PI * 0.28) * 29.0,
-    z: Math.sin(Math.PI * 0.28) * 29.0,
-    halfWidth: 4.5,
-    halfDepth: 1.15,
-    rotationY: -Math.PI * 0.28 + Math.PI * 0.5,
-  },
-  // SW mid-summit granite wall
-  {
-    x: Math.cos(Math.PI * 0.76) * 28.5,
-    z: Math.sin(Math.PI * 0.76) * 28.5,
-    halfWidth: 4.5,
-    halfDepth: 1.15,
-    rotationY: -Math.PI * 0.76 + Math.PI * 0.5,
-  },
-  // Framing summit wall behind the NW alpine mountain spring
-  {
-    x: Math.cos(-Math.PI * 0.76) * 37.2,
-    z: Math.sin(-Math.PI * 0.76) * 37.2,
-    halfWidth: 4.3,
-    halfDepth: 1.15,
-    rotationY: Math.PI * 0.76 + Math.PI * 0.5,
-  },
-  // Outer East granite parapet wall
-  {
-    x: Math.cos(Math.PI * 0.02) * 37.0,
-    z: Math.sin(Math.PI * 0.02) * 37.0,
-    halfWidth: 4.0,
-    halfDepth: 1.1,
-    rotationY: -Math.PI * 0.02 + Math.PI * 0.5,
-  },
+  { x: 18.0, z: -15.5, rotationY: -Math.PI * 0.26, span: 7.4 },
+  { x: -16.0, z: 19.5, rotationY: Math.PI * 0.24, span: 7.4 },
 ];
 
-// 6 wind-swept alpine pine trees (3 framing the NW spring + 3 sunlit summit pines)
+// 3 low alpine dry-stone meadow walls keeping sweeping high-speed mountain sightlines
+const ALPINE_WALLS: ArenaWall[] = [
+  { x: 27.5, z: 14.0, halfWidth: 4.6, halfDepth: 1.15, rotationY: -0.95 },
+  { x: -2.0, z: -31.0, halfWidth: 5.0, halfDepth: 1.15, rotationY: 0.12 },
+  { x: 5.5, z: 31.0, halfWidth: 4.8, halfDepth: 1.15, rotationY: -0.18 },
+];
+
+// 10 scattered alpine evergreen pine copses & granite outcrops across the wildflower meadow
 const ALPINE_PROPS: Array<{
   x: number;
   z: number;
   height: number;
   lean: number;
 }> = [
-  {
-    x: ALPINE_SPRING.x - 4.9,
-    z: ALPINE_SPRING.z - 2.3,
-    height: 5.6,
-    lean: -0.12,
-  },
-  {
-    x: ALPINE_SPRING.x - 1.9,
-    z: ALPINE_SPRING.z - 5.1,
-    height: 5.0,
-    lean: 0.1,
-  },
-  {
-    x: ALPINE_SPRING.x + 2.4,
-    z: ALPINE_SPRING.z - 4.9,
-    height: 5.3,
-    lean: -0.11,
-  },
-  { x: 25.5, z: -9.5, height: 5.4, lean: 0.11 },
-  { x: 6.8, z: 26.2, height: 5.8, lean: -0.1 },
-  { x: -26.5, z: 9.5, height: 5.2, lean: 0.13 },
+  { x: ALPINE_SPRING.x - 5.1, z: ALPINE_SPRING.z - 2.4, height: 6.0, lean: -0.12 },
+  { x: ALPINE_SPRING.x - 1.6, z: ALPINE_SPRING.z - 5.4, height: 5.2, lean: 0.1 },
+  { x: ALPINE_SPRING.x + 2.8, z: ALPINE_SPRING.z - 4.8, height: 5.6, lean: -0.11 },
+  { x: 14.5, z: 12.5, height: 5.8, lean: 0.11 },
+  { x: -29.0, z: 5.0, height: 6.2, lean: -0.1 },
+  { x: 29.5, z: -4.0, height: 5.6, lean: 0.13 },
+  { x: -12.0, z: -29.0, height: 5.9, lean: -0.09 },
+  { x: 19.5, z: 26.0, height: 5.5, lean: 0.12 },
+  { x: -25.0, z: 24.5, height: 6.1, lean: -0.11 },
+  { x: 2.0, z: -15.5, height: 5.2, lean: 0.08 },
 ];
 
-// 8 golden wind-braziers lining the inner summit plaza & outer ridge passes
+// 6 golden alpine trail lanterns
 const ALPINE_TORCHES: Array<{ x: number; z: number }> = [
-  ...[Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75].map(
-    (a) => ({
-      x: Math.cos(a) * 9.8,
-      z: Math.sin(a) * 9.8,
-    }),
-  ),
-  ...[Math.PI * 0.42, Math.PI * 0.94, Math.PI * 1.44, Math.PI * 1.88].map(
-    (a) => ({
-      x: Math.cos(a) * 33.0,
-      z: Math.sin(a) * 33.0,
-    }),
-  ),
+  { x: -10.5, z: 2.5 },
+  { x: 11.5, z: -2.0 },
+  { x: -1.5, z: 13.5 },
+  { x: 24.5, z: -24.0 },
+  { x: -31.5, z: -14.0 },
+  { x: 31.5, z: 20.0 },
 ];
 
 // 8 rim storm-gate portals rotated 22.5° off cardinal axes
@@ -143,7 +80,7 @@ const ALPINE_OBSTACLES: ArenaObstacle[] = [
     ];
   }),
   ...ALPINE_TORCHES.map((t) => ({ x: t.x, z: t.z, radius: 0.72 })),
-  ...ALPINE_PROPS.map((p) => ({ x: p.x, z: p.z, radius: 0.72 })),
+  ...ALPINE_PROPS.map((p) => ({ x: p.x, z: p.z, radius: 0.85 })),
   ...ALPINE_SPAWN_GATES.flatMap((gate) => {
     const rimX = Math.cos(gate.angle) * (ARENA_RADIUS + 0.05);
     const rimZ = Math.sin(gate.angle) * (ARENA_RADIUS + 0.05);
@@ -160,10 +97,10 @@ export const ALPINE_BIOME: BiomeConfig = {
   id: 'alpine',
   order: 4,
   name: 'Alpine Valley',
-  subtitle: 'Sunlit Summit Sanctuary',
+  subtitle: 'Wildflower Meadows & Snowy Summit Peaks',
   heroName: 'Gale Strider',
-  heroRole: 'Wind-Ribbon Nomad • Chain Lightning',
-  bossName: 'Sky Sovereign',
+  heroRole: 'Highland Scout • Chain Lightning Spear',
+  bossName: 'Royal Storm Griffin',
   accentHex: '#6EC8FF',
   playerRadius: PLAYER_RADIUS,
   locomotion: 'biped',
