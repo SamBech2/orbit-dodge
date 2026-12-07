@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { ARENA_OBSTACLES, ARENA_RADIUS, PALETTE } from '../game/constants';
+import { intersectsArenaStatics } from '../game/collision';
+import { ARENA_RADIUS, PALETTE } from '../game/constants';
 
 export interface Projectile {
   group: THREE.Group;
@@ -143,16 +144,7 @@ export class ProjectileManager {
       p.group.position.x = p.x;
       p.group.position.z = p.z;
 
-      let blocked = false;
-      for (const obs of ARENA_OBSTACLES) {
-        const dx = p.x - obs.x;
-        const dz = p.z - obs.z;
-        const r = obs.radius + p.radius;
-        if (dx * dx + dz * dz <= r * r) {
-          blocked = true;
-          break;
-        }
-      }
+      const blocked = intersectsArenaStatics(p.x, p.z, p.radius);
 
       if (blocked || p.life <= 0 || p.x * p.x + p.z * p.z > maxDistSq) {
         this.removeAt(i);

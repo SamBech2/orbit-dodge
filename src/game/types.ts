@@ -55,6 +55,28 @@ export interface ArenaObstacle {
   radius: number;
 }
 
+export interface ArenaWall {
+  x: number;
+  z: number;
+  halfWidth: number;
+  halfDepth: number;
+  rotationY: number;
+}
+
+export interface ArenaArchway {
+  x: number;
+  z: number;
+  rotationY: number;
+  span: number;
+}
+
+export interface OasisPool {
+  x: number;
+  z: number;
+  radius: number;
+  slowMultiplier: number;
+}
+
 export interface SpawnGate {
   x: number;
   z: number;

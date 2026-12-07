@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import {
-  ARENA_OBSTACLES,
+  getOasisSpeedMultiplier,
+  intersectsArenaStatics,
+  resolveArenaStaticCollisions,
+} from '../game/collision';
+import {
   ARENA_RADIUS,
   ENEMY_CONFIGS,
   PALETTE,
@@ -465,9 +469,10 @@ export class EnemyManager {
         }
       }
 
+      const oasisMult = getOasisSpeedMultiplier(e.x, e.z);
       const blend = 1 - Math.exp(-8 * dt);
-      e.vx += (targetVx - e.vx) * blend;
-      e.vz += (targetVz - e.vz) * blend;
+      e.vx += (targetVx * oasisMult - e.vx) * blend;
+      e.vz += (targetVz * oasisMult - e.vz) * blend;
 
       e.x += e.vx * dt;
       e.z += e.vz * dt;
@@ -491,18 +496,8 @@ export class EnemyManager {
         }
       }
 
-      // Resolve arena cover pillar collisions
-      for (const obs of ARENA_OBSTACLES) {
-        const ox = e.x - obs.x;
-        const oz = e.z - obs.z;
-        const minDist = e.radius + obs.radius;
-        const oDistSq = ox * ox + oz * oz;
-        if (oDistSq < minDist * minDist) {
-          const oDist = Math.sqrt(oDistSq) || 0.001;
-          e.x = obs.x + (ox / oDist) * minDist;
-          e.z = obs.z + (oz / oDist) * minDist;
-        }
-      }
+      // Resolve archway column, torch brazier & crumbling temple wall collisions
+      resolveArenaStaticCollisions(e, e.radius);
 
       // Clamp to arena
       const maxDist = ARENA_RADIUS - e.radius;
@@ -557,16 +552,7 @@ export class EnemyManager {
       ep.mesh.position.z = ep.z;
       ep.mesh.rotation.y += dt * 7;
 
-      let blocked = false;
-      for (const obs of ARENA_OBSTACLES) {
-        const dx = ep.x - obs.x;
-        const dz = ep.z - obs.z;
-        const r = obs.radius + ep.radius;
-        if (dx * dx + dz * dz <= r * r) {
-          blocked = true;
-          break;
-        }
-      }
+      const blocked = intersectsArenaStatics(ep.x, ep.z, ep.radius);
 
       if (
         blocked ||
@@ -714,15 +700,7 @@ export class EnemyManager {
     if (pdx * pdx + pdz * pdz < SAFE_SPAWN_DISTANCE * SAFE_SPAWN_DISTANCE) {
       return false;
     }
-    for (const obs of ARENA_OBSTACLES) {
-      const ox = x - obs.x;
-      const oz = z - obs.z;
-      const minDist = obs.radius + 1.4;
-      if (ox * ox + oz * oz < minDist * minDist) {
-        return false;
-      }
-    }
-    return true;
+    return !intersectsArenaStatics(x, z, 1.5);
   }
 
   private cleanupEnemy(enemy: EnemyEntity): void {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
+import { intersectsArenaStatics } from '../game/collision';
 import {
-  ARENA_OBSTACLES,
   ARENA_RADIUS,
   BEACON_CHARGE_TIME,
   BEACON_DURATION,
@@ -215,22 +215,12 @@ export class SunstoneBeacon {
   private spawn(): void {
     let bx = 0;
     let bz = 0;
-    for (let attempt = 0; attempt < 20; attempt++) {
+    for (let attempt = 0; attempt < 24; attempt++) {
       const angle = Math.random() * Math.PI * 2;
-      const dist = 3.0 + Math.random() * (ARENA_RADIUS - BEACON_RADIUS - 5.2);
+      const dist = 4.5 + Math.random() * (ARENA_RADIUS - BEACON_RADIUS - 6.5);
       const cx = Math.cos(angle) * dist;
       const cz = Math.sin(angle) * dist;
-      let clear = true;
-      for (const obs of ARENA_OBSTACLES) {
-        const dx = cx - obs.x;
-        const dz = cz - obs.z;
-        const minDist = obs.radius + BEACON_RADIUS + 0.6;
-        if (dx * dx + dz * dz < minDist * minDist) {
-          clear = false;
-          break;
-        }
-      }
-      if (clear) {
+      if (!intersectsArenaStatics(cx, cz, BEACON_RADIUS + 0.6)) {
         bx = cx;
         bz = cz;
         break;
