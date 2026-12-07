@@ -308,6 +308,14 @@ body,
   color: var(--ivory);
 }
 
+.upgrade-chip.evolved {
+  background: linear-gradient(135deg, rgba(186, 98, 28, 0.92), rgba(224, 152, 48, 0.92));
+  border-color: #ffe39b;
+  color: #1f1108;
+  box-shadow: 0 0 12px rgba(245, 202, 115, 0.55);
+  letter-spacing: 0.04em;
+}
+
 .hud-right {
   display: flex;
   flex-direction: column;
@@ -382,6 +390,61 @@ body,
   border: 1px solid var(--gold-border);
   padding: 2px 10px;
   border-radius: 999px;
+}
+
+.combo-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 112px;
+  background: var(--panel-bronze);
+  border: 1px solid var(--gold-border);
+  backdrop-filter: blur(8px);
+  padding: 5px 10px;
+  border-radius: 11px;
+  box-shadow: 0 4px 14px rgba(18, 10, 18, 0.36);
+  transition: transform 0.15s ease, box-shadow 0.2s ease;
+}
+
+.combo-pill.fever {
+  background: linear-gradient(135deg, rgba(164, 72, 24, 0.94), rgba(218, 144, 42, 0.94));
+  border-color: #ffeaad;
+  box-shadow: 0 0 22px rgba(255, 184, 72, 0.68);
+  transform: scale(1.04);
+}
+
+.combo-label {
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--gold-bright);
+  white-space: nowrap;
+}
+
+.combo-pill.fever .combo-label {
+  color: #1e1007;
+}
+
+.combo-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(251, 242, 227, 0.18);
+  overflow: hidden;
+}
+
+.combo-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ff9944, var(--gold-bright));
+  border-radius: 999px;
+  transition: width 0.08s linear;
+}
+
+.combo-pill.fever .combo-fill {
+  background: linear-gradient(90deg, #fff4d1, #ffffff);
 }
 
 .beacon-banner {

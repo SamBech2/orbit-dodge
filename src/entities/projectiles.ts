@@ -32,6 +32,8 @@ export class ProjectileManager {
   private readonly fletchMat: THREE.MeshStandardMaterial;
   private readonly trailMat: THREE.MeshBasicMaterial;
   private readonly glowMat: THREE.SpriteMaterial;
+  private readonly solarTrailMat: THREE.MeshBasicMaterial;
+  private readonly solarGlowMat: THREE.SpriteMaterial;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -74,6 +76,21 @@ export class ProjectileManager {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
+    this.solarTrailMat = new THREE.MeshBasicMaterial({
+      color: 0xff7b42,
+      transparent: true,
+      opacity: 0.68,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.solarGlowMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: 0xff8c42,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
   }
 
   public reset(): void {
@@ -90,13 +107,15 @@ export class ProjectileManager {
     targetZ: number,
     count: number,
     pierceCount = 0,
+    solarRain = false,
   ): void {
     const baseAngle = Math.atan2(targetZ - originZ, targetX - originX);
-    const spreadStep = 0.13;
-    const speed = 22;
+    const totalCount = solarRain ? count + 2 : count;
+    const spreadStep = solarRain ? 0.145 : 0.13;
+    const speed = solarRain ? 24.5 : 22;
 
-    for (let i = 0; i < count; i++) {
-      const offset = (i - (count - 1) / 2) * spreadStep;
+    for (let i = 0; i < totalCount; i++) {
+      const offset = (i - (totalCount - 1) / 2) * spreadStep;
       const angle = baseAngle + offset;
 
       const group = new THREE.Group();
@@ -115,14 +134,21 @@ export class ProjectileManager {
       fletch.position.z = -0.35;
       group.add(fletch);
 
-      const trail = new THREE.Mesh(this.trailGeo, this.trailMat);
+      const trail = new THREE.Mesh(
+        this.trailGeo,
+        solarRain ? this.solarTrailMat : this.trailMat,
+      );
       trail.rotation.x = -Math.PI / 2;
       trail.position.z = -0.96;
+      if (solarRain) {
+        trail.scale.set(1.25, 1.35, 1.25);
+      }
       group.add(trail);
 
-      const glow = new THREE.Sprite(this.glowMat);
+      const glow = new THREE.Sprite(solarRain ? this.solarGlowMat : this.glowMat);
       glow.position.z = 0.25;
-      glow.scale.set(1.05, 1.05, 1);
+      const glowScale = solarRain ? 1.45 : 1.05;
+      glow.scale.set(glowScale, glowScale, 1);
       group.add(glow);
 
       group.position.set(originX, 0.96, originZ);
@@ -135,9 +161,9 @@ export class ProjectileManager {
         z: originZ,
         vx: Math.cos(angle) * speed,
         vz: Math.sin(angle) * speed,
-        radius: 0.26,
+        radius: solarRain ? 0.31 : 0.26,
         damage: 1,
-        life: 1.45,
+        life: 1.5,
         pierceLeft: pierceCount,
         hitEnemyIds: new Set<number>(),
       });

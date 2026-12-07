@@ -1,5 +1,10 @@
 import { SunstoneBeacon } from '../entities/beacon';
 import { EnemyManager } from '../entities/enemies';
+import { preloadAllHumanoidModels } from '../entities/glbCache';
+import {
+  InteractableManager,
+  type UrnBlastEvent,
+} from '../entities/interactables';
 import { PickupManager } from '../entities/pickups';
 import { Player } from '../entities/player';
 import { ProjectileManager } from '../entities/projectiles';
@@ -9,6 +14,8 @@ import { SoundEngine } from './audio';
 import {
   BEACON_SCORE_MULTIPLIER,
   BEST_SCORE_STORAGE_KEY,
+  COMBO_DECAY_SECONDS,
+  FEVER_COMBO_THRESHOLD,
   PALETTE,
   PLAYER_AUTO_AIM_RANGE,
   UPGRADE_CATALOG,
@@ -25,6 +32,7 @@ export class GameEngine {
   private readonly enemies: EnemyManager;
   private readonly projectiles: ProjectileManager;
   private readonly pickups: PickupManager;
+  private readonly interactables: InteractableManager;
   private readonly beacon: SunstoneBeacon;
   private readonly hud: HudController;
   private readonly showcase: CharacterShowcase;
@@ -43,6 +51,13 @@ export class GameEngine {
   private xp = 0;
   private xpToNext = 45;
 
+  private comboCount = 0;
+  private comboTimer = 0;
+  private feverActive = false;
+  private pendingUpgrades = 0;
+  private unlockedSolarRain = false;
+  private unlockedBlazingChakrams = false;
+
   private spawnTimer = 0.8;
   private fireTimer = 0;
   private playerInBeacon = false;
@@ -52,6 +67,9 @@ export class GameEngine {
     joystickBase: HTMLElement,
     joystickKnob: HTMLElement,
   ) {
+    // Preload all bundled CC0 KayKit humanoid .glb templates immediately
+    void preloadAllHumanoidModels();
+
     this.arena = new ArenaScene(canvas);
     this.audio = new SoundEngine();
     this.input = new InputController(canvas, joystickBase, joystickKnob, () => {
@@ -61,6 +79,7 @@ export class GameEngine {
     this.enemies = new EnemyManager(this.arena.scene);
     this.projectiles = new ProjectileManager(this.arena.scene);
     this.pickups = new PickupManager(this.arena.scene);
+    this.interactables = new InteractableManager(this.arena.scene);
     this.beacon = new SunstoneBeacon(this.arena.scene);
     this.showcase = new CharacterShowcase();
     this.bestScore = this.loadBestScore();
@@ -110,6 +129,7 @@ export class GameEngine {
     this.enemies.reset();
     this.projectiles.reset();
     this.pickups.reset();
+    this.interactables.reset();
     this.beacon.reset();
 
     this.elapsedSeconds = 0;
@@ -118,6 +138,13 @@ export class GameEngine {
     this.level = 1;
     this.xp = 0;
     this.xpToNext = 45;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.feverActive = false;
+    this.pendingUpgrades = 0;
+    this.unlockedSolarRain = false;
+    this.unlockedBlazingChakrams = false;
+
     this.spawnTimer = 0.8;
     this.fireTimer = 0.2;
     this.hitstopTimer = 0;
@@ -144,6 +171,10 @@ export class GameEngine {
     }
   }
 
+  private getComboMultiplier(): number {
+    return 1 + Math.min(4, Math.floor(this.comboCount / 4));
+  }
+
   private applyUpgradeAndResume(id: UpgradeId): void {
     this.player.applyUpgrade(id);
     if (id === 'vitality') {
@@ -155,6 +186,30 @@ export class GameEngine {
         'heal',
       );
     }
+
+    // Check newly unlocked weapon evolutions!
+    if (!this.unlockedSolarRain && this.player.hasSolarRain()) {
+      this.unlockedSolarRain = true;
+      this.audio.playBeaconBurst();
+      this.arena.addShake(0.32);
+      this.hud.showWaveToast('EVOLVED: SOLAR RAIN VOLLEY!', true);
+    } else if (
+      !this.unlockedBlazingChakrams &&
+      this.player.hasBlazingChakrams()
+    ) {
+      this.unlockedBlazingChakrams = true;
+      this.audio.playBeaconBurst();
+      this.arena.addShake(0.32);
+      this.hud.showWaveToast('EVOLVED: BLAZING ORBIT CHAKRAMS!', true);
+    }
+
+    // If a Pharaoh Relic Chest queued another pick, present it immediately
+    if (this.pendingUpgrades > 0) {
+      this.pendingUpgrades -= 1;
+      this.openUpgradeModal();
+      return;
+    }
+
     this.phase = 'playing';
     this.input.setEnabled(true);
     this.lastTimestamp = performance.now();
@@ -165,7 +220,10 @@ export class GameEngine {
     this.level += 1;
     this.xp -= this.xpToNext;
     this.xpToNext = Math.round(this.xpToNext * 1.32 + 16);
+    this.openUpgradeModal();
+  }
 
+  private openUpgradeModal(): void {
     this.audio.playLevelUp();
     this.arena.addShake(0.18);
     this.phase = 'levelup';
@@ -245,6 +303,15 @@ export class GameEngine {
   private updatePlaying(dt: number): void {
     this.elapsedSeconds += dt;
 
+    // Combo decay timer
+    if (this.comboTimer > 0) {
+      this.comboTimer = Math.max(0, this.comboTimer - dt);
+      if (this.comboTimer <= 0) {
+        this.comboCount = 0;
+        this.feverActive = false;
+      }
+    }
+
     // Escalate wave every 20 seconds (smoother Wave 1 ramp)
     const nextWave = 1 + Math.floor(this.elapsedSeconds / 20);
     if (nextWave > this.wave) {
@@ -319,13 +386,14 @@ export class GameEngine {
       this.spawnTimer = this.beacon.active ? baseInterval * 0.82 : baseInterval;
     }
 
-    // Auto-aim target reticle & auto-fire
+    // Auto-aim target reticle, independent upper-body aim-while-running & auto-fire
     const target = this.enemies.findNearest(
       this.player.position.x,
       this.player.position.z,
       PLAYER_AUTO_AIM_RANGE,
     );
     this.player.setTargetReticle(target, dt);
+    this.player.updateAimTarget(target, dt);
 
     this.fireTimer -= dt;
     if (this.fireTimer <= 0 && target) {
@@ -338,22 +406,44 @@ export class GameEngine {
         target.z,
         this.player.getProjectileCount(),
         this.player.getPierceCount(),
+        this.player.hasSolarRain(),
       );
-      this.audio.playShoot(this.playerInBeacon);
-      this.fireTimer = this.player.getFireInterval(this.playerInBeacon);
+      this.audio.playShoot(this.playerInBeacon || this.feverActive);
+      this.fireTimer = this.player.getFireInterval(
+        this.playerInBeacon,
+        this.feverActive,
+      );
     }
 
-    // Update entities
+    // Update entities & boss phases
     this.enemies.update(
       this.player.position.x,
       this.player.position.z,
       this.beacon.active,
       dt,
       this.arena.camera.quaternion,
-      () => this.audio.playSniperFire(),
-      () => {
-        this.arena.addShake(0.6);
-        this.audio.playBeaconBurst();
+      {
+        onAcolyteFire: () => this.audio.playSniperFire(),
+        onBossMaterialize: () => {
+          this.arena.addShake(0.6);
+          this.audio.playBeaconBurst();
+        },
+        onWarlordSlam: (sx, sz, radius) => {
+          this.arena.addShake(0.5);
+          this.audio.playBeaconBurst();
+          const dx = this.player.position.x - sx;
+          const dz = this.player.position.z - sz;
+          const hitR = radius + this.player.radius * 0.6;
+          if (dx * dx + dz * dz <= hitR * hitR) {
+            this.applyPlayerDamage(dx, dz);
+          }
+        },
+        onWarlordSummon: (sx, sz) => {
+          this.audio.playWave(true);
+          this.arena.addShake(0.35);
+          this.hud.showWaveToast('WARLORD SUMMONS JACKALS!', true);
+          this.enemies.queuePackAt('jackal', this.wave, sx, sz, 3);
+        },
       },
     );
     this.projectiles.update(dt);
@@ -362,6 +452,40 @@ export class GameEngine {
     this.resolveProjectileHits();
     this.resolveShieldHits();
     this.resolvePlayerHits();
+
+    // Update interactive arena events (Sunstone Urns, Oasis Healing Lotus, Pharaoh Relic Chest)
+    const interactResult = this.interactables.update(
+      this.player.position.x,
+      this.player.position.z,
+      this.player.radius,
+      dt,
+    );
+    if (interactResult.healedLotus && interactResult.lotusPos) {
+      const healed = this.player.heal(1);
+      this.player.triggerSpeedSurge();
+      this.audio.playPickup(true);
+      this.spawnWorldPopup(
+        interactResult.lotusPos.x,
+        1.6,
+        interactResult.lotusPos.z,
+        healed ? 'OASIS LOTUS • +1 HP & SURGE!' : 'OASIS LOTUS • SPEED SURGE!',
+        'heal',
+      );
+    }
+    if (interactResult.collectedRelic && interactResult.relicPos) {
+      this.score += 250;
+      this.spawnWorldPopup(
+        interactResult.relicPos.x,
+        1.8,
+        interactResult.relicPos.z,
+        'RELIC CHEST • 2× UPGRADE!',
+        'gold',
+      );
+      this.hud.showWaveToast('PHARAOH RELIC • DOUBLE UPGRADE!', true);
+      this.pendingUpgrades += 1;
+      this.openUpgradeModal();
+      return;
+    }
 
     // Collect XP shards
     const collected = this.pickups.updateAndCollect(
@@ -375,7 +499,9 @@ export class GameEngine {
     if (collected.count > 0) {
       this.player.triggerPop(1.14);
       this.audio.playPickup(collected.hasGold);
-      const scoreMultiplier = this.playerInBeacon ? BEACON_SCORE_MULTIPLIER : 1;
+      const scoreMultiplier =
+        (this.playerInBeacon ? BEACON_SCORE_MULTIPLIER : 1) *
+        this.getComboMultiplier();
       const gainedScore = collected.score * scoreMultiplier;
       this.score += gainedScore;
       this.xp += collected.xp;
@@ -401,6 +527,25 @@ export class GameEngine {
     this.syncHud();
   }
 
+  private handleUrnBlast(blast: UrnBlastEvent, chainDepth = 0): void {
+    this.audio.playBeaconBurst();
+    this.arena.addShake(0.4);
+    this.spawnWorldPopup(
+      blast.x,
+      1.8,
+      blast.z,
+      chainDepth > 0 ? 'CHAIN BLAST!' : 'URN BLAST!',
+      'gold',
+    );
+    this.triggerRadialShockwave(
+      blast.x,
+      blast.z,
+      blast.radius,
+      blast.damage,
+      chainDepth,
+    );
+  }
+
   private triggerBeaconShockwave(): void {
     this.audio.playBeaconBurst();
     this.arena.addShake(0.45);
@@ -422,8 +567,8 @@ export class GameEngine {
     cz: number,
     radius: number,
     damage: number,
+    chainDepth = 0,
   ): void {
-    const scoreMultiplier = this.playerInBeacon ? BEACON_SCORE_MULTIPLIER : 1;
     const radiusSq = radius * radius;
 
     for (let i = this.enemies.enemies.length - 1; i >= 0; i--) {
@@ -440,8 +585,16 @@ export class GameEngine {
           (dz / dist) * 11,
         );
         if (killed) {
-          this.handleEnemyKilled(e.x, e.z, e.kind, e.score, e.xp, scoreMultiplier);
+          this.handleEnemyKilled(e.x, e.z, e.kind, e.score, e.xp);
         }
+      }
+    }
+
+    // Chain-detonate nearby Explosive Sunstone Urns
+    if (chainDepth < 2) {
+      const chained = this.interactables.detonateUrnsInRadius(cx, cz, radius);
+      for (const blast of chained) {
+        this.handleUrnBlast(blast, chainDepth + 1);
       }
     }
   }
@@ -467,11 +620,25 @@ export class GameEngine {
   }
 
   private resolveProjectileHits(): void {
-    const scoreMultiplier = this.playerInBeacon ? BEACON_SCORE_MULTIPLIER : 1;
-
     for (let i = this.projectiles.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles.projectiles[i];
       let removed = false;
+
+      // Check Explosive Sunstone Urns along projectile flight path
+      const urnBlast = this.interactables.checkProjectileHit(
+        p.x,
+        p.z,
+        p.radius,
+      );
+      if (urnBlast) {
+        this.handleUrnBlast(urnBlast);
+        if (p.pierceLeft > 0) {
+          p.pierceLeft -= 1;
+        } else {
+          this.projectiles.removeAt(i);
+          continue;
+        }
+      }
 
       for (let j = this.enemies.enemies.length - 1; j >= 0; j--) {
         const e = this.enemies.enemies[j];
@@ -492,7 +659,7 @@ export class GameEngine {
           );
 
           if (killed) {
-            this.handleEnemyKilled(e.x, e.z, e.kind, e.score, e.xp, scoreMultiplier);
+            this.handleEnemyKilled(e.x, e.z, e.kind, e.score, e.xp);
           } else {
             this.audio.playHit();
           }
@@ -515,8 +682,6 @@ export class GameEngine {
     const orbs = this.player.getShieldOrbPositions();
     if (orbs.length === 0) return;
 
-    const scoreMultiplier = this.playerInBeacon ? BEACON_SCORE_MULTIPLIER : 1;
-
     for (const orb of orbs) {
       for (let j = this.enemies.enemies.length - 1; j >= 0; j--) {
         const e = this.enemies.enemies[j];
@@ -532,12 +697,12 @@ export class GameEngine {
           const dist = Math.hypot(pdx, pdz) || 1;
           const killed = this.enemies.damageEnemy(
             e,
-            1,
+            orb.damage,
             (pdx / dist) * 8.5,
             (pdz / dist) * 8.5,
           );
           if (killed) {
-            this.handleEnemyKilled(e.x, e.z, e.kind, e.score, e.xp, scoreMultiplier);
+            this.handleEnemyKilled(e.x, e.z, e.kind, e.score, e.xp);
           } else {
             this.audio.playHit();
           }
@@ -582,6 +747,11 @@ export class GameEngine {
     const tookDamage = this.player.takeDamage(1);
     if (!tookDamage) return false;
 
+    // Taking damage breaks kill-streak combo & Sunstone Fever
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.feverActive = false;
+
     this.audio.playPlayerHit();
     this.arena.addShake(0.45);
     this.hitstopTimer = 0.04;
@@ -611,8 +781,21 @@ export class GameEngine {
     kind: EnemyKind,
     baseScore: number,
     xp: number,
-    scoreMultiplier: number,
   ): void {
+    // Ramp kill-streak combo & ignite Sunstone Fever at 12+ streak
+    this.comboCount += 1;
+    this.comboTimer = COMBO_DECAY_SECONDS;
+    if (!this.feverActive && this.comboCount >= FEVER_COMBO_THRESHOLD) {
+      this.feverActive = true;
+      this.audio.playBeaconBurst();
+      this.arena.addShake(0.28);
+      this.hud.showWaveToast('SUNSTONE FEVER! +30% FIRE RATE', true);
+    }
+
+    const totalMult =
+      (this.playerInBeacon ? BEACON_SCORE_MULTIPLIER : 1) *
+      this.getComboMultiplier();
+
     const heavy =
       kind === 'juggernaut' || kind === 'scorpion' || kind === 'warlord';
     this.audio.playKill(heavy);
@@ -623,23 +806,25 @@ export class GameEngine {
       this.arena.addShake(0.22);
     }
 
-    const gained = baseScore * scoreMultiplier;
+    const gained = baseScore * totalMult;
     this.score += gained;
     this.spawnWorldPopup(
       x,
       1.2,
       z,
-      scoreMultiplier > 1 ? `+${gained} (2×)` : `+${gained}`,
-      scoreMultiplier > 1 || kind === 'warlord' ? 'gold' : 'score',
+      totalMult > 1 ? `+${gained} (${totalMult}×)` : `+${gained}`,
+      totalMult > 1 || kind === 'warlord' ? 'gold' : 'score',
     );
 
     if (kind === 'warlord') {
-      // Pharaoh Warlord drops a celebratory cluster of golden shards
+      // Pharaoh Warlord drops a Treasure Relic Chest + celebratory golden shards
+      this.interactables.spawnRelicChest(x, z);
+      this.hud.showWaveToast('PHARAOH RELIC CHEST DROPPED!', true);
       for (let k = 0; k < 4; k++) {
         const a = (k / 4) * Math.PI * 2;
         this.pickups.spawnShard(
-          x + Math.cos(a) * 0.9,
-          z + Math.sin(a) * 0.9,
+          x + Math.cos(a) * 1.35,
+          z + Math.sin(a) * 1.35,
           Math.round(xp / 4),
           true,
         );
@@ -694,6 +879,11 @@ export class GameEngine {
       playerInBeacon: this.playerInBeacon,
       beaconScreenPos,
       gateWarningScreenPos,
+      comboCount: this.comboCount,
+      comboTimer: this.comboTimer,
+      comboMaxTimer: COMBO_DECAY_SECONDS,
+      feverActive: this.feverActive,
+      evolutions: this.player.getEvolutions(),
       muted: this.audio.isMuted(),
       upgrades: this.player.upgrades,
     });

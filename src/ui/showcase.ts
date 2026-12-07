@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import {
+  loadGlbTemplate,
+  type HumanoidModelKey,
+} from '../entities/glbCache';
+import {
   buildDuneRangerRig,
   buildEnemyRig,
   loadHeroGlbModel,
@@ -185,16 +189,36 @@ export class CharacterShowcase {
       this.camera.lookAt(0, 0.95, 0);
     }
 
-    if (id === 'hero') {
+    if (
+      id === 'hero' ||
+      id === 'raider' ||
+      id === 'juggernaut' ||
+      id === 'acolyte' ||
+      id === 'warlord'
+    ) {
       const targetIdx = this.currentIndex;
-      void loadHeroGlbModel().then((customRig) => {
-        if (!customRig || !this.isOpen || this.currentIndex !== targetIdx) {
-          customRig?.dispose();
+      const key: HumanoidModelKey = id;
+      void loadGlbTemplate(key).then((tpl) => {
+        if (!tpl || !this.isOpen || this.currentIndex !== targetIdx) return;
+        const upgraded =
+          id === 'hero' ? null : buildEnemyRig(id);
+        if (id === 'hero') {
+          void loadHeroGlbModel().then((heroRig) => {
+            if (!heroRig || !this.isOpen || this.currentIndex !== targetIdx) {
+              heroRig?.dispose();
+              return;
+            }
+            this.clearCurrentRig();
+            this.currentRig = heroRig;
+            this.turntable.add(heroRig.root);
+          });
           return;
         }
-        this.clearCurrentRig();
-        this.currentRig = customRig;
-        this.turntable.add(customRig.root);
+        if (upgraded) {
+          this.clearCurrentRig();
+          this.currentRig = upgraded;
+          this.turntable.add(upgraded.root);
+        }
       });
     }
   }

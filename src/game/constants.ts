@@ -76,6 +76,14 @@ export const BEACON_CHARGE_TIME = 4.2;
 export const BEACON_FIRE_MULTIPLIER = 2;
 export const BEACON_SCORE_MULTIPLIER = 2;
 
+export const COMBO_DECAY_SECONDS = 4.2;
+export const FEVER_COMBO_THRESHOLD = 12;
+export const FEVER_FIRE_MULTIPLIER = 1.3;
+export const URN_BLAST_RADIUS = 6.2;
+export const URN_BLAST_DAMAGE = 5;
+export const LOTUS_SPEED_SURGE_DURATION = 3.6;
+export const LOTUS_SPEED_SURGE_MULT = 1.24;
+
 export const BEST_SCORE_STORAGE_KEY = 'sunstone-arena-best-score';
 export const MUTED_STORAGE_KEY = 'sunstone-arena-muted';
 
@@ -308,17 +316,17 @@ export const SHOWCASE_ROSTER: CharacterShowcaseEntry[] = [
     faction: 'Hero',
     accent: '#FF6B6B',
     description:
-      'Hooded desert nomad armed with a gilded recurve Sun-Bow and quiver of radiant arrows. Supports custom .glb drop-in at public/assets/models/desert-warrior.glb.',
-    stats: 'HP 5  •  Speed 7.6  •  Auto-Aim Sun-Arrows',
+      'Rigged desert ranger with a flowing crimson Journey scarf and gilded Sun-Bow. Strides fluidly while twisting the upper torso to loose auto-aiming Sun-Arrows.',
+    stats: 'HP 5  •  Speed 8.6  •  Aim-While-Running Sun-Bow',
   },
   {
     id: 'raider',
     name: 'Sand-Wraith Raider',
-    role: 'Chaser • Curved Dagger',
+    role: 'Chaser • Curved Scimitar',
     faction: 'Desert Foe',
     accent: '#7B5EA7',
     description:
-      'Tattered desert bandit wrapped in dusty plum robes, relentlessly closing distance with a curved bronze dagger.',
+      'Skeletal desert raider draped in tattered obsidian-plum wraps, relentlessly weaving around temple ruins with a curved bronze scimitar.',
     stats: 'HP 2  •  Speed 3.4  •  Wave 1+',
   },
   {
@@ -344,22 +352,22 @@ export const SHOWCASE_ROSTER: CharacterShowcaseEntry[] = [
   {
     id: 'scorpion',
     name: 'Giant Desert Scorpion',
-    role: 'Bruiser • Pincer Lunge',
+    role: 'Bruiser • Telegraphed Lunge',
     faction: 'Desert Beast',
     accent: '#B85C48',
     description:
-      'Chitin-armored arachnid with twin pincers and a venomous stinger tail. Bursts forward with sudden short-range lunges.',
-    stats: 'HP 5  •  Speed 3.1  •  Wave 3+',
+      'Chitin-armored arachnid with twin pincers and a venomous stinger tail. Paints a crimson lunge stripe before rocketing forward.',
+    stats: 'HP 5  •  Speed 3.1  •  Telegraphed Lunge',
   },
   {
     id: 'juggernaut',
     name: 'Brass Juggernaut',
-    role: 'Heavy Brute • Tower Shield & Mace',
+    role: 'Heavy Brute • Shield-Bash Charge',
     faction: 'Desert Foe',
     accent: '#8F6B4E',
     description:
-      'Hulking sandstone-and-brass desert sentinel marching behind a bronze tower shield and spiked mace.',
-    stats: 'HP 8  •  Speed 2.4  •  High Knockback Resist',
+      'Hulking armored desert sentinel wielding a bronze tower shield and spiked morningstar. Winds up a glowing golden shield-bash charge.',
+    stats: 'HP 8  •  Speed 2.4  •  Shield-Bash Charge',
   },
   {
     id: 'acolyte',
@@ -368,18 +376,18 @@ export const SHOWCASE_ROSTER: CharacterShowcaseEntry[] = [
     faction: 'Desert Foe',
     accent: '#5B7FA6',
     description:
-      'Robed desert sorcerer wearing a horned solar headdress. Keeps distance, telegraphs a target beam, and fires arcane bolts.',
+      'Skeletal desert sorcerer carrying an arcane solar staff and orbiting turquoise wisp. Keeps distance and fires telegraphed arcane bolts.',
     stats: 'HP 3  •  Speed 2.8  •  Telegraphed Bolts',
   },
   {
     id: 'warlord',
     name: 'Pharaoh Warlord',
-    role: 'Mini-Boss • Twin Greataxes',
+    role: 'Mini-Boss • Axe-Slam & Jackal Pack',
     faction: 'Mini-Boss',
     accent: '#8C3B58',
     description:
-      'Towering crowned desert sovereign wielding twin bronze greataxes encircled by floating golden runic rings.',
-    stats: 'HP 30+  •  Every 5 Waves  •  Golden Shard Hoard',
+      'Towering crowned sovereign wielding twin Crescent Greataxes. Unleashes radial axe-slam shockwaves, summons Dune Jackals at 50% HP, and drops a Relic Chest.',
+    stats: 'HP 30+  •  Every 5 Waves  •  Drops Relic Chest',
   },
 ];
 
