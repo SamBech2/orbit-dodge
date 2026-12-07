@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { preloadBiomeHeroGlb } from '../entities/glbHeroLoader';
 import {
   buildEnemyRigForBiome,
   buildHeroRigForBiome,
@@ -489,6 +490,7 @@ export class CharacterShowcase {
   private dragging = false;
   private lastPointerX = 0;
   private userYaw = 0.35;
+  private showcaseAttackTimer = 0.4;
 
   constructor() {
     this.modal = this.requireEl('showcase-modal');
@@ -576,6 +578,11 @@ export class CharacterShowcase {
 
     this.isOpen = true;
     this.modal.classList.remove('hidden');
+    preloadBiomeHeroGlb('desert');
+    preloadBiomeHeroGlb('tundra');
+    preloadBiomeHeroGlb('rainforest');
+    preloadBiomeHeroGlb('alpine');
+    preloadBiomeHeroGlb('volcanic');
     this.buildBiomeTabs();
     this.applyBiomeStageTheme(getBiomeConfig(this.activeBiomeId));
     this.buildRosterPills();
@@ -750,11 +757,17 @@ export class CharacterShowcase {
 
     if (this.currentRig) {
       const roster = this.getActiveRoster();
+      const isHero = roster[this.currentIndex]?.id === 'hero';
       const speed = this.animateRun ? 4.5 : 0;
-      const attackPulse =
-        this.animateRun && roster[this.currentIndex]?.id === 'hero'
-          ? Math.max(0, Math.sin(now * 0.005))
-          : 0;
+      let attackPulse = 0;
+      if (this.animateRun && isHero) {
+        attackPulse = Math.max(0, Math.sin(now * 0.005));
+        this.showcaseAttackTimer -= dt;
+        if (this.showcaseAttackTimer <= 0) {
+          this.showcaseAttackTimer = 1.25;
+          this.currentRig.triggerAttack?.();
+        }
+      }
       this.currentRig.updateAnim(speed, dt, attackPulse);
     }
 

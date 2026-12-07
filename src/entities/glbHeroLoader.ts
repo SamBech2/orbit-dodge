@@ -2,26 +2,33 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { PALETTE } from '../game/constants';
-import { getContactShadowTexture } from '../game/textures';
+import {
+  getContactShadowTexture,
+  getGlowSpriteTexture,
+} from '../game/textures';
 import type { BiomeId } from '../game/types';
 import {
   applyCelFlash,
   collectCelFlashRecords,
+  disposeCelObjectTree,
   getToonGradientMap,
+  makeCelMat,
 } from './celMaterial';
 import { buildConcept2BHeroRig } from './heroModels';
 import type { CharacterRig } from './models';
 
 /**
  * Expected asset paths under `public/assets/models/`:
- *  - Per-biome override: `/assets/models/hero-desert.glb`, `/assets/models/hero-tundra.glb`, etc.
- *  - Shared default hero: `/assets/models/hero.glb`
+ *  - Per-biome rigged 3D hero: `/assets/models/hero-desert.glb`, `/assets/models/hero-tundra.glb`, etc.
+ *  - Optional shared fallback: `/assets/models/hero.glb`
  *
- * Any valid rigged `.glb` (from Meshy.ai, Tripo3D, Mixamo/Blender, KayKit, Quaternius)
- * dropped at one of those paths is automatically normalized to 1.95u height, grounded
- * at y = 0, cel-shaded with its embedded texture, and animated via THREE.AnimationMixer!
+ * Loads verified CC0 KayKit Adventurers (or any compatible rigged `.glb`),
+ * applies 3-step cel-shading preserving embedded biome textures, attaches each
+ * biome's glowing signature weapon onto the `handslotr` bone, and drives smooth
+ * Idle <-> Run crossfading + upper-body-masked Attack animations via AnimationMixer.
  */
-const HERO_TARGET_HEIGHT = 1.98;
+const HERO_TARGET_HEIGHT = 2.08;
+const KAYKIT_CANONICAL_BODY_HEIGHT = 2.25;
 
 const BIOME_FLASH_TINTS: Record<Exclude<BiomeId, 'waterworld'>, number> = {
   desert: PALETTE.player,
@@ -31,6 +38,14 @@ const BIOME_FLASH_TINTS: Record<Exclude<BiomeId, 'waterworld'>, number> = {
   volcanic: 0xff6b3d,
 };
 
+const BIOME_AURA_COLORS: Record<Exclude<BiomeId, 'waterworld'>, number> = {
+  desert: 0xf2b84b,
+  tundra: 0x5cd8f5,
+  rainforest: 0x3ec978,
+  alpine: 0x62c4ff,
+  volcanic: 0xff5a22,
+};
+
 const BIOME_SUBTLE_TINTS: Record<Exclude<BiomeId, 'waterworld'>, number> = {
   desert: 0xffffff,
   tundra: 0xd8f1ff,
@@ -38,6 +53,34 @@ const BIOME_SUBTLE_TINTS: Record<Exclude<BiomeId, 'waterworld'>, number> = {
   alpine: 0xe6f4ff,
   volcanic: 0xffe4d6,
 };
+
+/**
+ * Sanitized Three.js GLTFLoader bone names (dots removed by PropertyBinding)
+ * belonging to the upper body, so attack clips play cleanly while legs keep running!
+ */
+const UPPER_BODY_BONES = new Set([
+  'spine',
+  'spine1',
+  'spine2',
+  'chest',
+  'upperchest',
+  'neck',
+  'head',
+  'upperarml',
+  'lowerarml',
+  'wristl',
+  'handl',
+  'handslotl',
+  'upperarmr',
+  'lowerarmr',
+  'wristr',
+  'handr',
+  'handslotr',
+  'elbowikl',
+  'handikl',
+  'elbowikr',
+  'handikr',
+]);
 
 interface CachedGlbAsset {
   gltf: GLTF | null;
@@ -78,40 +121,412 @@ function loadGlbCached(url: string): Promise<GLTF | null> {
   return entry.promise;
 }
 
+/**
+ * Warms the in-memory GLB cache ahead of gameplay or biome portal transitions
+ * so the skeletal 3D hero mounts synchronously without waiting on network I/O.
+ */
+export function preloadBiomeHeroGlb(
+  biomeId: Exclude<BiomeId, 'waterworld'>,
+): void {
+  if (typeof window === 'undefined') return;
+  void loadGlbCached(`/assets/models/hero-${biomeId}.glb`);
+}
+
+// Immediately warm the starting Desert hero on boot so Frame 0 is already 3D skeletal
+if (typeof window !== 'undefined') {
+  preloadBiomeHeroGlb('desert');
+}
+
 function findClipByKeywords(
   clips: THREE.AnimationClip[],
   keywords: string[],
 ): THREE.AnimationClip | null {
   for (const kw of keywords) {
-    const exact = clips.find((c) => c.name.toLowerCase().includes(kw));
-    if (exact) return exact;
+    const exactName = clips.find((c) => c.name.toLowerCase() === kw);
+    if (exactName) return exactName;
+  }
+  for (const kw of keywords) {
+    const partial = clips.find((c) => c.name.toLowerCase().includes(kw));
+    if (partial) return partial;
   }
   return null;
 }
 
-function findUpperSpineBone(root: THREE.Object3D): THREE.Bone | null {
-  let candidate: THREE.Bone | null = null;
+function createUpperBodyClip(
+  clip: THREE.AnimationClip,
+): THREE.AnimationClip {
+  const filteredTracks = clip.tracks.filter((track) => {
+    const lastDot = track.name.lastIndexOf('.');
+    const nodeName = (lastDot > 0 ? track.name.slice(0, lastDot) : track.name)
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .toLowerCase();
+    return UPPER_BODY_BONES.has(nodeName);
+  });
+  if (filteredTracks.length === 0) {
+    return clip;
+  }
+  return new THREE.AnimationClip(
+    `${clip.name}_UpperBody`,
+    clip.duration,
+    filteredTracks,
+  );
+}
+
+function findBoneByNames(
+  root: THREE.Object3D,
+  names: string[],
+): THREE.Bone | null {
+  const wanted = new Set(names.map((n) => n.toLowerCase()));
+  let found: THREE.Bone | null = null;
   root.traverse((obj) => {
-    if (candidate) return;
+    if (found) return;
     if (obj instanceof THREE.Bone) {
-      const n = obj.name.toLowerCase();
-      if (
-        n.includes('spine1') ||
-        n.includes('spine2') ||
-        n.includes('upperchest') ||
-        n.includes('chest')
-      ) {
-        candidate = obj;
+      const normalized = obj.name.replace(/\./g, '').toLowerCase();
+      if (wanted.has(normalized)) {
+        found = obj;
       }
     }
   });
-  return candidate;
+  return found;
+}
+
+interface AttachedWeapon {
+  group: THREE.Group;
+  update?: (dt: number, attackPulse: number) => void;
+}
+
+/**
+ * Builds each biome hero's glowing cel-shaded signature weapon, oriented to
+ * KayKit's `handslotr` local bone frame:
+ *  - Forward-aimed ranged weapons (Sun-Bow): `rotation.y = Math.PI / 2`, aiming along `+Z`
+ *  - Polearms & Staves (Frost Lance, Storm Spear, Magma Staff): `rotation.y = Math.PI`, shaft along `+Y`
+ */
+function buildBiomeSignatureWeapon(
+  biomeId: Exclude<BiomeId, 'waterworld'>,
+): AttachedWeapon {
+  const group = new THREE.Group();
+  const glowTex = getGlowSpriteTexture();
+
+  if (biomeId === 'desert') {
+    // Golden Sun-Bow (forward-aiming along +Z inside handslotr)
+    group.rotation.y = Math.PI / 2;
+    group.position.set(0.02, 0.02, 0.08);
+
+    const goldMat = makeCelMat(0xffd25a, {
+      emissive: 0xc27a14,
+      emissiveIntensity: 0.35,
+    });
+    const bronzeMat = makeCelMat(0x8c4e1c);
+    const energyMat = new THREE.MeshBasicMaterial({
+      color: 0xfff0a0,
+      transparent: true,
+      opacity: 0.92,
+    });
+
+    // Curved recurve bow arc (tilted slightly for stylish action-RPG silhouette)
+    const bowArc = new THREE.Mesh(
+      new THREE.TorusGeometry(0.56, 0.048, 8, 22, Math.PI * 1.12),
+      goldMat,
+    );
+    bowArc.rotation.y = Math.PI / 2;
+    bowArc.rotation.z = -Math.PI * 0.56;
+    bowArc.position.set(0, 0, -0.22);
+    group.add(bowArc);
+
+    // Wrapped leather grip
+    const grip = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.056, 0.056, 0.22, 8),
+      bronzeMat,
+    );
+    grip.position.set(0, 0, 0.32);
+    group.add(grip);
+
+    // Luminous solar bowstring
+    const bowstring = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.012, 0.012, 1.06, 6),
+      energyMat,
+    );
+    bowstring.position.set(0, 0, -0.14);
+    group.add(bowstring);
+
+    // Knocked Sun-Arrow pointing straight forward along +Z
+    const arrowGroup = new THREE.Group();
+    const arrowShaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.018, 0.78, 6),
+      energyMat,
+    );
+    arrowShaft.rotation.x = Math.PI / 2;
+    arrowShaft.position.z = 0.22;
+    arrowGroup.add(arrowShaft);
+
+    const arrowTip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.068, 0.22, 4),
+      makeCelMat(0xffe985, { emissive: 0xffaa22, emissiveIntensity: 0.85 }),
+    );
+    arrowTip.rotation.x = Math.PI / 2;
+    arrowTip.position.z = 0.66;
+    arrowGroup.add(arrowTip);
+    group.add(arrowGroup);
+
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTex,
+        color: 0xffd260,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    glow.position.set(0, 0, 0.64);
+    glow.scale.setScalar(0.55);
+    group.add(glow);
+
+    return {
+      group,
+      update(_dt, pulse) {
+        arrowGroup.position.z = -pulse * 0.22;
+        const s = 0.52 + pulse * 0.42;
+        glow.scale.setScalar(s);
+      },
+    };
+  }
+
+  if (biomeId === 'tundra') {
+    // Crystalline Frost Lance (shaft along +Y)
+    group.rotation.y = Math.PI;
+    const shaftMat = makeCelMat(0x527ea3);
+    const iceMat = makeCelMat(0x9af4ff, {
+      emissive: 0x35c2f2,
+      emissiveIntensity: 0.78,
+    });
+    const silverMat = makeCelMat(0xdceeff);
+
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.042, 0.036, 1.55, 8),
+      shaftMat,
+    );
+    shaft.position.y = 0.35;
+    group.add(shaft);
+
+    const guard = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.16, 0),
+      silverMat,
+    );
+    guard.scale.set(1.25, 0.45, 0.7);
+    guard.position.y = 1.08;
+    group.add(guard);
+
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.68, 5), iceMat);
+    tip.position.y = 1.46;
+    group.add(tip);
+
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTex,
+        color: 0x8ef2ff,
+        transparent: true,
+        opacity: 0.7,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    glow.position.y = 1.45;
+    glow.scale.setScalar(0.68);
+    group.add(glow);
+
+    return {
+      group,
+      update(_dt, pulse) {
+        glow.scale.setScalar(0.62 + pulse * 0.45);
+      },
+    };
+  }
+
+  if (biomeId === 'rainforest') {
+    // Glowing Ricochet Thorn Chakram (spinning emerald-and-gold blade disc)
+    group.position.set(0.02, 0.16, 0.08);
+    const spinner = new THREE.Group();
+    group.add(spinner);
+
+    const goldMat = makeCelMat(0xffd452, {
+      emissive: 0xb87614,
+      emissiveIntensity: 0.3,
+    });
+    const jadeMat = makeCelMat(0x4dff9e, {
+      emissive: 0x18cc66,
+      emissiveIntensity: 0.85,
+    });
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.32, 0.048, 8, 18),
+      goldMat,
+    );
+    spinner.add(ring);
+
+    const innerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.24, 0.026, 6, 16),
+      jadeMat,
+    );
+    spinner.add(innerRing);
+
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const tooth = new THREE.Mesh(
+        new THREE.ConeGeometry(0.055, 0.16, 4),
+        jadeMat,
+      );
+      tooth.position.set(Math.cos(a) * 0.38, Math.sin(a) * 0.38, 0);
+      tooth.rotation.z = a - Math.PI / 2;
+      spinner.add(tooth);
+    }
+
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTex,
+        color: 0x5effa2,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    glow.scale.setScalar(0.75);
+    group.add(glow);
+
+    return {
+      group,
+      update(dt, pulse) {
+        spinner.rotation.z += dt * (4.5 + pulse * 18);
+        glow.scale.setScalar(0.68 + pulse * 0.4);
+      },
+    };
+  }
+
+  if (biomeId === 'alpine') {
+    // Electrified Highland Storm Spear (shaft along +Y)
+    group.rotation.y = Math.PI;
+    const shaftMat = makeCelMat(0x8ba2bd);
+    const goldMat = makeCelMat(0xffd75e, {
+      emissive: 0xb87a14,
+      emissiveIntensity: 0.35,
+    });
+    const boltMat = makeCelMat(0x88e6ff, {
+      emissive: 0x35b8ff,
+      emissiveIntensity: 0.9,
+    });
+
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.035, 1.55, 8),
+      shaftMat,
+    );
+    shaft.position.y = 0.35;
+    group.add(shaft);
+
+    // Winged golden crossguard
+    const wingL = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.34, 4), goldMat);
+    wingL.position.set(-0.14, 1.12, 0);
+    wingL.rotation.z = 0.72;
+    group.add(wingL);
+
+    const wingR = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.34, 4), goldMat);
+    wingR.position.set(0.14, 1.12, 0);
+    wingR.rotation.z = -0.72;
+    group.add(wingR);
+
+    const spearHead = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.17, 0),
+      boltMat,
+    );
+    spearHead.scale.set(0.78, 2.35, 0.55);
+    spearHead.position.y = 1.46;
+    group.add(spearHead);
+
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTex,
+        color: 0x70d8ff,
+        transparent: true,
+        opacity: 0.75,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    glow.position.y = 1.46;
+    glow.scale.setScalar(0.72);
+    group.add(glow);
+
+    return {
+      group,
+      update(dt, pulse) {
+        spearHead.rotation.y += dt * (2.5 + pulse * 10);
+        glow.scale.setScalar(0.66 + pulse * 0.45);
+      },
+    };
+  }
+
+  // Volcanic: Molten Magma Forge Staff (shaft along +Y)
+  group.rotation.y = Math.PI;
+  const obsidianMat = makeCelMat(0x3a2a30);
+  const bronzeMat = makeCelMat(0xd48a34, {
+    emissive: 0x80380a,
+    emissiveIntensity: 0.35,
+  });
+  const magmaOrbMat = makeCelMat(0xff9c38, {
+    emissive: 0xff4512,
+    emissiveIntensity: 1.0,
+  });
+
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.052, 0.042, 1.65, 8),
+    obsidianMat,
+  );
+  shaft.position.y = 0.25;
+  group.add(shaft);
+
+  const cradleRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.24, 0.04, 6, 12),
+    bronzeMat,
+  );
+  cradleRing.position.y = 1.24;
+  group.add(cradleRing);
+
+  const magmaCore = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.17, 1),
+    magmaOrbMat,
+  );
+  magmaCore.position.y = 1.24;
+  group.add(magmaCore);
+
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xff6e24,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  glow.position.y = 1.24;
+  glow.scale.setScalar(0.85);
+  group.add(glow);
+
+  return {
+    group,
+    update(dt, pulse) {
+      magmaCore.rotation.y += dt * (2.8 + pulse * 9);
+      magmaCore.rotation.x += dt * 1.4;
+      glow.scale.setScalar(0.78 + pulse * 0.48);
+    },
+  };
 }
 
 /**
  * Instantiates a cloned, cel-shaded, normalized skeletal 3D CharacterRig from a
- * loaded GLTF asset, complete with Idle <-> Run crossfading via AnimationMixer,
- * optional attack clip trigger, upper-spine aim twist, and hit flash.
+ * loaded GLTF asset, complete with Idle <-> Run crossfading, upper-body-masked
+ * Attack animations while running, biome signature weapon mounted in `handslotr`,
+ * upper-spine aim twist, and hit flash.
  */
 function instantiateSkeletalRig(
   gltf: GLTF,
@@ -144,11 +559,16 @@ function instantiateSkeletalRig(
         mat instanceof THREE.MeshPhysicalMaterial ||
         mat instanceof THREE.MeshPhongMaterial
       ) {
+        if (mat.map) {
+          mat.map.colorSpace = THREE.SRGBColorSpace;
+        }
         const toon = new THREE.MeshToonMaterial({
           color: mat.color.clone().multiply(biomeTintColor),
           map: mat.map ?? null,
           gradientMap: getToonGradientMap(),
-          emissive: mat.emissive ? mat.emissive.clone() : new THREE.Color(0x000000),
+          emissive: mat.emissive
+            ? mat.emissive.clone()
+            : new THREE.Color(0x000000),
           emissiveIntensity: mat.emissiveIntensity ?? 0,
           transparent: mat.transparent,
           opacity: mat.opacity,
@@ -168,7 +588,20 @@ function instantiateSkeletalRig(
     }
   });
 
-  // Normalize arbitrary Meshy / Tripo / Mixamo / Blender scale & anchor boots at y = 0
+  // Attach glowing biome signature weapon onto the animated right hand bone
+  const handSlotR = findBoneByNames(clonedScene, [
+    'handslotr',
+    'handr',
+    'righthand',
+  ]);
+  let attachedWeapon: AttachedWeapon | null = null;
+  if (handSlotR) {
+    attachedWeapon = buildBiomeSignatureWeapon(biomeId);
+    handSlotR.add(attachedWeapon.group);
+  }
+
+  // Normalize scale: KayKit characters share an exact canonical 2.25u body height
+  // (so Mage's pointed hat & Barbarian's bear hood don't shrink their body!)
   clonedScene.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(clonedScene);
   const size = new THREE.Vector3();
@@ -176,21 +609,24 @@ function instantiateSkeletalRig(
   box.getSize(size);
   box.getCenter(center);
 
-  const height = Math.max(0.01, size.y);
-  const scale = HERO_TARGET_HEIGHT / height;
+  const isKayKit = handSlotR !== null;
+  const refHeight = isKayKit
+    ? KAYKIT_CANONICAL_BODY_HEIGHT
+    : Math.max(0.01, size.y);
+  const scale = HERO_TARGET_HEIGHT / refHeight;
   clonedScene.scale.multiplyScalar(scale);
   clonedScene.position.set(
-    -center.x * scale,
-    -box.min.y * scale,
-    -center.z * scale,
+    isKayKit ? 0 : -center.x * scale,
+    -Math.min(0, box.min.y) * scale,
+    isKayKit ? 0 : -center.z * scale,
   );
 
-  // Soft ground contact shadow beneath the hero's boots
-  const shadowGeo = new THREE.PlaneGeometry(1.65, 1.65);
+  // Soft ground contact shadow & subtle biome hero halo beneath the boots
+  const shadowGeo = new THREE.PlaneGeometry(1.75, 1.75);
   const shadowMat = new THREE.MeshBasicMaterial({
     map: getContactShadowTexture(),
     transparent: true,
-    opacity: 0.7,
+    opacity: 0.72,
     depthWrite: false,
   });
   const shadow = new THREE.Mesh(shadowGeo, shadowMat);
@@ -198,7 +634,21 @@ function instantiateSkeletalRig(
   shadow.position.y = 0.028;
   root.add(shadow);
 
-  // Set up AnimationMixer & auto-discover Idle, Run, and Attack clips
+  const auraGeo = new THREE.PlaneGeometry(1.95, 1.95);
+  const auraMat = new THREE.MeshBasicMaterial({
+    map: getGlowSpriteTexture(),
+    color: BIOME_AURA_COLORS[biomeId],
+    transparent: true,
+    opacity: 0.28,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const aura = new THREE.Mesh(auraGeo, auraMat);
+  aura.rotation.x = -Math.PI / 2;
+  aura.position.y = 0.036;
+  root.add(aura);
+
+  // Set up AnimationMixer & bind Idle, Run, and Upper-Body Attack clips
   const mixer = new THREE.AnimationMixer(clonedScene);
   const clips = gltf.animations ?? [];
   const idleClip =
@@ -206,20 +656,25 @@ function instantiateSkeletalRig(
     clips[0] ??
     null;
   const runClip =
-    findClipByKeywords(clips, ['run', 'sprint', 'jog', 'walk', 'move']) ??
+    findClipByKeywords(clips, ['running_a', 'run', 'sprint', 'walking_a', 'walk']) ??
     (clips.length > 1 ? clips[1] : null);
-  const attackClip = findClipByKeywords(clips, [
+  const rawAttackClip = findClipByKeywords(clips, [
+    '1h_ranged_shoot',
+    'spellcast_shoot',
+    'throw',
+    '2h_ranged_shoot',
+    '1h_melee_attack_stab',
     'shoot',
-    'bow',
     'attack',
-    'fire',
     'cast',
-    'slash',
   ]);
+  const upperAttackClip = rawAttackClip
+    ? createUpperBodyClip(rawAttackClip)
+    : null;
 
   const idleAction = idleClip ? mixer.clipAction(idleClip) : null;
   const runAction = runClip ? mixer.clipAction(runClip) : null;
-  const attackAction = attackClip ? mixer.clipAction(attackClip) : null;
+  const attackAction = upperAttackClip ? mixer.clipAction(upperAttackClip) : null;
 
   if (idleAction) {
     idleAction.play();
@@ -229,9 +684,16 @@ function instantiateSkeletalRig(
   if (attackAction) {
     attackAction.setLoop(THREE.LoopOnce, 1);
     attackAction.clampWhenFinished = false;
+    attackAction.timeScale = 1.65;
   }
 
-  const spineBone = findUpperSpineBone(clonedScene);
+  const spineBone = findBoneByNames(clonedScene, [
+    'chest',
+    'upperchest',
+    'spine2',
+    'spine1',
+    'spine',
+  ]);
   const flashRecords = collectCelFlashRecords(clonedScene);
   const flashTint = BIOME_FLASH_TINTS[biomeId];
 
@@ -250,7 +712,8 @@ function instantiateSkeletalRig(
       attackPunch = 1.0;
       if (attackAction) {
         attackAction.reset();
-        attackAction.fadeIn(0.06).play();
+        attackAction.setEffectiveWeight(1);
+        attackAction.fadeIn(0.05).play();
       }
     },
     updateAnim(moveSpeed, dt, attackPulse = 0) {
@@ -260,36 +723,42 @@ function instantiateSkeletalRig(
 
       // Smooth Idle <-> Run skeletal crossfade
       if (idleAction && runAction && idleAction !== runAction) {
-        const wantRun = moveSpeed > 0.45;
+        const wantRun = moveSpeed > 0.4;
         if (wantRun && activeLoco !== 'run') {
           activeLoco = 'run';
           runAction.reset().setEffectiveWeight(1).play();
-          idleAction.crossFadeTo(runAction, 0.16, false);
+          idleAction.crossFadeTo(runAction, 0.14, false);
         } else if (!wantRun && activeLoco !== 'idle') {
           activeLoco = 'idle';
           idleAction.reset().setEffectiveWeight(1).play();
-          runAction.crossFadeTo(idleAction, 0.18, false);
+          runAction.crossFadeTo(idleAction, 0.16, false);
         }
-        runAction.setEffectiveTimeScale(0.75 + speedNorm * 0.65);
+        runAction.setEffectiveTimeScale(0.85 + speedNorm * 0.65);
       } else if (clips.length === 0) {
-        // Graceful fallback motion if user uploads an unrigged static .glb first
         fallbackPhase += dt * (4.5 + moveSpeed * 1.5);
-        modelHolder.position.y = Math.abs(Math.sin(fallbackPhase)) * 0.12 * speedNorm;
+        modelHolder.position.y =
+          Math.abs(Math.sin(fallbackPhase)) * 0.12 * speedNorm;
         modelHolder.rotation.z = Math.sin(fallbackPhase) * 0.07 * speedNorm;
       }
 
       mixer.update(dt);
 
-      // Subtle upper-torso aim twist while running (aim-while-running feel!)
+      // Upper-torso aim twist while running (applied cleanly after mixer bone pose)
       smoothedAimYaw += (aimYawOffset - smoothedAimYaw) * Math.min(1, dt * 16);
       if (spineBone) {
-        spineBone.rotation.y += smoothedAimYaw * 0.48;
+        spineBone.rotateY(smoothedAimYaw * 0.45);
       } else {
         modelHolder.rotation.y = smoothedAimYaw * 0.35;
       }
 
-      // Subtle forward lean on attack recoil
-      modelHolder.rotation.x = speedNorm * 0.08 - pulse * 0.07;
+      // Dynamic forward sprint lean & crisp attack recoil
+      modelHolder.rotation.x = speedNorm * 0.09 - pulse * 0.06;
+
+      // Animate biome weapon glow / chakram spin / bowstring recoil
+      attachedWeapon?.update?.(dt, pulse);
+
+      // Pulse foot halo subtly with movement & fire
+      auraMat.opacity = 0.24 + pulse * 0.18 + speedNorm * 0.08;
     },
     setHitFlash(active) {
       applyCelFlash(flashRecords, active, flashTint);
@@ -297,8 +766,14 @@ function instantiateSkeletalRig(
     dispose() {
       mixer.stopAllAction();
       mixer.uncacheRoot(clonedScene);
+      if (attachedWeapon) {
+        attachedWeapon.group.parent?.remove(attachedWeapon.group);
+        disposeCelObjectTree(attachedWeapon.group);
+      }
       shadowGeo.dispose();
       shadowMat.dispose();
+      auraGeo.dispose();
+      auraMat.dispose();
       ownedMaterials.forEach((m) => m.dispose());
     },
   };
@@ -306,10 +781,10 @@ function instantiateSkeletalRig(
 
 /**
  * Builds the Hero CharacterRig for any land biome:
- * - Immediately mounts a live rigged 3D `.glb` if `/assets/models/hero-<biome>.glb`
- *   or `/assets/models/hero.glb` exists (hot-swapping seamlessly as soon as the
- *   async GLB finishes loading on first boot!).
- * - Falls back cleanly to the Concept 2B 2.5D rig when no `.glb` is present.
+ * - Immediately mounts a live rigged 3D `.glb` from `/assets/models/hero-<biome>.glb`
+ *   (or `/assets/models/hero.glb`), hot-swapping seamlessly if the async load
+ *   is still in flight on first access.
+ * - Falls back cleanly to the Concept 2B 2.5D rig only if no `.glb` is reachable.
  */
 export function buildGlbOrFallbackHeroRig(
   biomeId: Exclude<BiomeId, 'waterworld'>,
