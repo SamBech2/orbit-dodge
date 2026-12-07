@@ -14,13 +14,15 @@ import {
   getContactShadowTexture,
   getGlowSpriteTexture,
 } from '../game/textures';
-import type { EnemyKind } from '../game/types';
+import type { BiomeId, EnemyKind } from '../game/types';
 import {
   buildGildedViperRig,
   buildRelicScorpionRig,
   buildShadowJackalRig,
 } from './beastModels';
 import { createJourneyClothMaterial } from './clothShader';
+import { buildPirateShipRig, buildWaterworldEnemyRig } from './shipModels';
+import { buildFrostWardenRig, buildTundraEnemyRig } from './tundraModels';
 
 export interface CharacterRig {
   root: THREE.Group;
@@ -1258,5 +1260,30 @@ export function buildEnemyRig(kind: EnemyKind): CharacterRig {
       return buildAstralAcolyteRig();
     case 'warlord':
       return buildPharaohColossusRig();
+  }
+}
+
+export function buildHeroRigForBiome(biomeId: BiomeId): CharacterRig {
+  switch (biomeId) {
+    case 'tundra':
+      return buildFrostWardenRig();
+    case 'waterworld':
+      return buildPirateShipRig();
+    default:
+      return buildDuneRangerRig();
+  }
+}
+
+export function buildEnemyRigForBiome(
+  biomeId: BiomeId,
+  kind: EnemyKind,
+): CharacterRig {
+  switch (biomeId) {
+    case 'tundra':
+      return buildTundraEnemyRig(kind);
+    case 'waterworld':
+      return buildWaterworldEnemyRig(kind);
+    default:
+      return buildEnemyRig(kind);
   }
 }

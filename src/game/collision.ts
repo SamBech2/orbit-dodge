@@ -1,13 +1,31 @@
-import { ARENA_OBSTACLES, ARENA_WALLS, OASIS_POOL } from './constants';
+import { DESERT_BIOME } from './biomes/desert';
+import type { BiomeArenaLayout } from './biomes/types';
 
 export interface Pos2D {
   x: number;
   z: number;
 }
 
+let activeLayout: BiomeArenaLayout = DESERT_BIOME.layout;
+
+/**
+ * Sets the active biome's arena layout used by static collisions, hazard zones,
+ * and enemy obstacle-avoidance steering.
+ */
+export function setActiveArenaLayout(layout: BiomeArenaLayout): void {
+  activeLayout = layout;
+}
+
+/**
+ * Returns the currently active biome's arena layout.
+ */
+export function getActiveArenaLayout(): BiomeArenaLayout {
+  return activeLayout;
+}
+
 /**
  * Pushes a circle entity cleanly out of all circular pillars and oriented
- * rectangular temple walls in the arena.
+ * rectangular walls in the active biome arena.
  */
 export function resolveArenaStaticCollisions(
   pos: Pos2D,
@@ -19,8 +37,8 @@ export function resolveArenaStaticCollisions(
 }
 
 function resolveStaticPass(pos: Pos2D, entityRadius: number): void {
-  // 1. Circular columns & archway posts
-  for (const obs of ARENA_OBSTACLES) {
+  // 1. Circular columns, archway posts, props, braziers & portal pillars
+  for (const obs of activeLayout.obstacles) {
     const dx = pos.x - obs.x;
     const dz = pos.z - obs.z;
     const minDist = entityRadius + obs.radius;
@@ -32,14 +50,14 @@ function resolveStaticPass(pos: Pos2D, entityRadius: number): void {
     }
   }
 
-  // 2. Oriented rectangular crumbling temple walls
-  for (const wall of ARENA_WALLS) {
-    const cos = Math.cos(-wall.rotationY);
-    const sin = Math.sin(-wall.rotationY);
+  // 2. Oriented rectangular walls (ruins, glacier ridges, shipwrecks)
+  for (const wall of activeLayout.walls) {
+    const cos = Math.cos(wall.rotationY);
+    const sin = Math.sin(wall.rotationY);
     const relX = pos.x - wall.x;
     const relZ = pos.z - wall.z;
 
-    // Transform into wall-local space
+    // Transform into wall-local space (inverse of Three.js Y-rotation)
     const localX = relX * cos - relZ * sin;
     const localZ = relX * sin + relZ * cos;
 
@@ -70,25 +88,23 @@ function resolveStaticPass(pos: Pos2D, entityRadius: number): void {
         }
       }
 
-      // Rotate push vector back to world space
-      const invCos = Math.cos(wall.rotationY);
-      const invSin = Math.sin(wall.rotationY);
-      pos.x += pushLocalX * invCos - pushLocalZ * invSin;
-      pos.z += pushLocalX * invSin + pushLocalZ * invCos;
+      // Rotate push vector back to world space (Three.js Y-rotation)
+      pos.x += pushLocalX * cos + pushLocalZ * sin;
+      pos.z += -pushLocalX * sin + pushLocalZ * cos;
     }
   }
 }
 
 /**
  * Returns true if a circle (projectile, spawn point, or beacon) overlaps any
- * pillar or crumbling temple wall.
+ * pillar or wall in the active biome layout.
  */
 export function intersectsArenaStatics(
   x: number,
   z: number,
   radius: number,
 ): boolean {
-  for (const obs of ARENA_OBSTACLES) {
+  for (const obs of activeLayout.obstacles) {
     const dx = x - obs.x;
     const dz = z - obs.z;
     const r = obs.radius + radius;
@@ -97,9 +113,9 @@ export function intersectsArenaStatics(
     }
   }
 
-  for (const wall of ARENA_WALLS) {
-    const cos = Math.cos(-wall.rotationY);
-    const sin = Math.sin(-wall.rotationY);
+  for (const wall of activeLayout.walls) {
+    const cos = Math.cos(wall.rotationY);
+    const sin = Math.sin(wall.rotationY);
     const relX = x - wall.x;
     const relZ = z - wall.z;
     const localX = relX * cos - relZ * sin;
@@ -118,18 +134,36 @@ export function intersectsArenaStatics(
 }
 
 /**
- * Returns a movement speed multiplier when wading through the shallow oasis pool.
+ * Returns true if the world point lies inside the active biome's hazard /
+ * sanctuary zone (oasis pool, thermal hot-spring, coral reef, etc.).
+ */
+export function isInsideHazardZone(x: number, z: number): boolean {
+  const zone = activeLayout.hazardZone;
+  const dx = x - zone.x;
+  const dz = z - zone.z;
+  const r = zone.radius - 0.35;
+  return dx * dx + dz * dz <= r * r;
+}
+
+/**
+ * Returns a movement speed multiplier when moving through the active biome's
+ * hazard or sanctuary zone.
+ */
+export function getHazardZoneSpeedMultiplier(x: number, z: number): number {
+  return isInsideHazardZone(x, z) ? activeLayout.hazardZone.slowMultiplier : 1;
+}
+
+/**
+ * Returns a movement speed multiplier when wading through the active biome's
+ * hazard / oasis pool (backwards-compatible alias for getHazardZoneSpeedMultiplier).
  */
 export function getOasisSpeedMultiplier(x: number, z: number): number {
-  const dx = x - OASIS_POOL.x;
-  const dz = z - OASIS_POOL.z;
-  const r = OASIS_POOL.radius - 0.35;
-  return dx * dx + dz * dz <= r * r ? OASIS_POOL.slowMultiplier : 1;
+  return getHazardZoneSpeedMultiplier(x, z);
 }
 
 /**
  * Computes a smooth tangential steering vector so enemies naturally flow around
- * circular pillars, palms, and oriented crumbling temple walls instead of snagging.
+ * circular pillars, props, and oriented walls instead of snagging.
  */
 export function computeObstacleAvoidanceSteer(
   x: number,
@@ -142,8 +176,8 @@ export function computeObstacleAvoidanceSteer(
   let steerZ = 0;
   const lookAhead = entityRadius + 2.35;
 
-  // 1. Deflect around circular pillars, braziers & palm trunks
-  for (const obs of ARENA_OBSTACLES) {
+  // 1. Deflect around circular pillars, braziers & props
+  for (const obs of activeLayout.obstacles) {
     const toObsX = obs.x - x;
     const toObsZ = obs.z - z;
     const maxCheck = obs.radius + lookAhead;
@@ -172,10 +206,10 @@ export function computeObstacleAvoidanceSteer(
     steerZ += (tangZ * 1.15 + awayZ * 0.55) * weight * 1.45;
   }
 
-  // 2. Deflect smoothly along oriented crumbling temple walls
-  for (const wall of ARENA_WALLS) {
-    const cos = Math.cos(-wall.rotationY);
-    const sin = Math.sin(-wall.rotationY);
+  // 2. Deflect smoothly along oriented walls
+  for (const wall of activeLayout.walls) {
+    const cos = Math.cos(wall.rotationY);
+    const sin = Math.sin(wall.rotationY);
     const relX = x - wall.x;
     const relZ = z - wall.z;
 
@@ -195,7 +229,7 @@ export function computeObstacleAvoidanceSteer(
     const normLocalX = diffX / dist;
     const normLocalZ = diffZ / dist;
 
-    // Transform desired direction into wall-local space
+    // Transform desired direction into wall-local space (inverse of Three.js Y-rotation)
     const dirLocalX = dirX * cos - dirZ * sin;
     const dirLocalZ = dirX * sin + dirZ * cos;
 
@@ -213,10 +247,9 @@ export function computeObstacleAvoidanceSteer(
     const steerLocalX = slideSign * 1.35 + normLocalX * 0.65;
     const steerLocalZ = normLocalZ * 0.85;
 
-    const invCos = Math.cos(wall.rotationY);
-    const invSin = Math.sin(wall.rotationY);
-    steerX += (steerLocalX * invCos - steerLocalZ * invSin) * weight * 1.65;
-    steerZ += (steerLocalX * invSin + steerLocalZ * invCos) * weight * 1.65;
+    // Rotate steer vector back to world space (Three.js Y-rotation)
+    steerX += (steerLocalX * cos + steerLocalZ * sin) * weight * 1.65;
+    steerZ += (-steerLocalX * sin + steerLocalZ * cos) * weight * 1.65;
   }
 
   return { x: steerX, z: steerZ };

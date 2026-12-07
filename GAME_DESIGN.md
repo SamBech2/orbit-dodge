@@ -47,3 +47,18 @@ All characters share a unified mythic desert aesthetic driven by sleek elongated
   - **Solar Rain Volley** *(Fire Rate Lv 3+ & Multi-Shot Lv 2+)* — Unleashes +2 blazing wide-arc crimson-gold Sun-Arrows per volley.
   - **Blazing Orbit Chakrams** *(Orbiting Shield Lv 2+ & Sunstone Nova Lv 2+)* — Evolves shields into fast-spinning golden chakram rings dealing 2× damage.
 - **Controls:** One-thumb floating virtual joystick (mobile) + `WASD`/Arrows (desktop), auto-aim & auto-fire, chargeable **Sunstone Beacon** with healing shockwave, Pause/Mute HUD controls, and Warm Golden Hour Fantasy UI.
+
+## 5. Multi-Biome Expansion (Phase 1 Realms & Wave 10 Portal Progression)
+Players can choose their starting realm live on the Start Screen (with instant 3D arena & hero preview and persistent `★ CLEARED` badges) or progress sequentially across realms with full build & rank carry-over:
+
+1. **Sunstone Desert** *(Dune Ranger • Pharaoh Warlord)*:
+   - Golden Hour sandstone ruins, `biped` locomotion, auto-aiming **Sun-Arrows**, **Orbiting Sun-Shields**, **Explosive Sunstone Urns**, and **Oasis Healing Lotus** blooms in the NW oasis.
+2. **Frozen Tundra** *(Frost Warden • Glacier Jotunn)*:
+   - Aurora-lit glacial basin with custom snow/diamond-dust GLSL terrain shader, crystalline ice archways, glacier ridges, snow-laden pines, and animated Aurora Borealis curtains.
+   - Fluid `skating` glide locomotion, piercing **Frost Lances** that chill foes and shatter into 3 radial ice splinters on kill, recharging **Frost Aegis** cryo-barrier (absorbs a hit & shatters to chill nearby enemies while preserving combo), **Cryo Crystals** (frost blasts), and a steaming NE **Thermal Hot-Spring** sanctuary that charges restoration while standing inside.
+3. **Waterworld** *(Corsair Captain • Abyssal Kraken Sovereign)*:
+   - Seamless open animated GLSL ocean arena (`radius = 48` marked by a glowing golden nautical boundary ring) with Sea-Stack rock arches, tilted sunken shipwreck hulls, floating harbor buoy lanterns, distant tropical atolls, and a rotating-beam gilded lighthouse.
+   - Playable **Pirate Ship & Masked Captain** (`ship` locomotion with rudder turning, banking heel, bow-lift, and foamy stern wake), **Twin Broadside Cannons + Swivel Bow-Chaser** with AoE splash damage, **Ironclad Hull Plating** hit-shield + wake-deployed **Whirlpool Sea Mines**, bobbing **Powder Kegs**, and drifting **Salvage Repair Barrels**.
+4. **Wave 10 Biome Lord Lock & 3D Realm Portal:**
+   - Waves 1–9 escalate every 20 seconds (Wave 5 spawns a mid-stage Biome Lord that drops a double-upgrade Relic Chest).
+   - Reaching Wave 10 locks progression and summons the scaled **Wave 10 Biome Lord** (`isRealmBoss`). Defeating the Biome Lord marks the realm cleared and opens a dramatic 3D **Realm Transition Portal** with a directional HUD pointer; stepping or sailing inside advances to the next realm (carrying over score, level, upgrades, and full HP) or crowns the player with **Grand Victory** after conquering all realms.

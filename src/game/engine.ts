@@ -6,10 +6,21 @@ import {
 } from '../entities/interactables';
 import { PickupManager } from '../entities/pickups';
 import { Player } from '../entities/player';
+import { RealmPortal } from '../entities/portal';
 import { ProjectileManager } from '../entities/projectiles';
 import { HudController } from '../ui/hud';
 import { CharacterShowcase } from '../ui/showcase';
 import { SoundEngine } from './audio';
+import {
+  ACTIVE_BIOMES,
+  DESERT_BIOME,
+  getBiomeConfig,
+  getNextBiome,
+  loadClearedBiomes,
+  markBiomeCleared,
+  type BiomeConfig,
+} from './biomes';
+import { setActiveArenaLayout } from './collision';
 import {
   BEACON_SCORE_MULTIPLIER,
   BEST_SCORE_STORAGE_KEY,
@@ -21,7 +32,13 @@ import {
 } from './constants';
 import { InputController } from './input';
 import { ArenaScene } from './scene';
-import type { EnemyKind, GamePhase, UpgradeId, UpgradeOption } from './types';
+import type {
+  BiomeId,
+  EnemyKind,
+  GamePhase,
+  UpgradeId,
+  UpgradeOption,
+} from './types';
 
 export class GameEngine {
   private readonly arena: ArenaScene;
@@ -33,8 +50,16 @@ export class GameEngine {
   private readonly pickups: PickupManager;
   private readonly interactables: InteractableManager;
   private readonly beacon: SunstoneBeacon;
+  private readonly portal: RealmPortal;
   private readonly hud: HudController;
   private readonly showcase: CharacterShowcase;
+
+  private currentBiome: BiomeConfig = DESERT_BIOME;
+  private biomeStageIndex = 0;
+  private clearedBiomes: BiomeId[] = [];
+  private wave10BossSpawned = false;
+  private wave10BossDefeated = false;
+  private healingZoneCharge = 0;
 
   private phase: GamePhase = 'start';
   private rafId = 0;
@@ -43,6 +68,7 @@ export class GameEngine {
   private hitstopTimer = 0;
 
   private elapsedSeconds = 0;
+  private totalRunSeconds = 0;
   private wave = 1;
   private score = 0;
   private bestScore = 0;
@@ -77,8 +103,13 @@ export class GameEngine {
     this.pickups = new PickupManager(this.arena.scene);
     this.interactables = new InteractableManager(this.arena.scene);
     this.beacon = new SunstoneBeacon(this.arena.scene);
+    this.portal = new RealmPortal(this.arena.scene);
     this.showcase = new CharacterShowcase();
     this.bestScore = this.loadBestScore();
+    this.clearedBiomes = loadClearedBiomes();
+
+    setActiveArenaLayout(this.currentBiome.layout);
+    this.beacon.setBiomeTheme(this.currentBiome.atmosphere.beaconColor);
 
     this.hud = new HudController({
       onStart: () => {
@@ -100,6 +131,8 @@ export class GameEngine {
         this.showcase.open(0);
       },
       onSelectUpgrade: (id) => this.applyUpgradeAndResume(id),
+      onSelectBiome: (id) => this.selectBiome(id),
+      onAdvanceBiome: () => this.advanceToNextBiome(),
     });
 
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
@@ -117,39 +150,106 @@ export class GameEngine {
     this.input.dispose();
     this.hud.dispose();
     this.showcase.dispose();
+    this.portal.dispose();
+    this.player.dispose();
     this.arena.dispose();
   }
 
-  private startRun(): void {
-    this.player.reset();
+  private selectBiome(id: BiomeId): void {
+    const config = getBiomeConfig(id);
+    this.currentBiome = config;
+    this.biomeStageIndex = 0;
+
+    if (this.phase === 'start') {
+      this.applyBiome(config, false);
+      this.player.reset();
+      this.player.setBiome(config);
+      this.arena.snapCameraTo(0, 0);
+      this.syncHud();
+    }
+  }
+
+  private applyBiome(config: BiomeConfig, carryOverBuild: boolean): void {
+    this.currentBiome = config;
+    setActiveArenaLayout(config.layout);
+    this.arena.loadBiome(config);
+    this.beacon.setBiomeTheme(config.atmosphere.beaconColor);
+    this.interactables.setBiome(config);
+    this.enemies.setBiome(config.id, this.biomeStageIndex);
+    if (carryOverBuild) {
+      this.player.carryOverRankAndSwapBiome(config);
+    } else {
+      this.player.setBiome(config);
+    }
+
     this.enemies.reset();
     this.projectiles.reset();
     this.pickups.reset();
-    this.interactables.reset();
     this.beacon.reset();
+    this.portal.reset();
 
-    this.elapsedSeconds = 0;
+    this.wave10BossSpawned = false;
+    this.wave10BossDefeated = false;
+    this.healingZoneCharge = 0;
     this.wave = 1;
-    this.score = 0;
-    this.level = 1;
-    this.xp = 0;
-    this.xpToNext = 45;
+    this.elapsedSeconds = 0;
     this.comboCount = 0;
     this.comboTimer = 0;
     this.feverActive = false;
-    this.pendingUpgrades = 0;
-    this.unlockedSolarRain = false;
-    this.unlockedBlazingChakrams = false;
-
     this.spawnTimer = 0.8;
     this.fireTimer = 0.2;
     this.hitstopTimer = 0;
     this.playerInBeacon = false;
+  }
+
+  private advanceToNextBiome(): void {
+    if (this.phase !== 'biomeClear') return;
+    const next = getNextBiome(this.currentBiome.id);
+    if (!next) {
+      if (this.score > this.bestScore) {
+        this.bestScore = this.score;
+        this.saveBestScore(this.bestScore);
+      }
+      this.phase = 'victory';
+      this.input.setEnabled(false);
+      this.syncHud();
+      return;
+    }
+
+    this.biomeStageIndex += 1;
+    this.applyBiome(next, true);
+    this.phase = 'playing';
+    this.input.setEnabled(true);
+    this.lastTimestamp = performance.now();
+    this.arena.snapCameraTo(0, 0);
+    this.hud.showWaveToast(`${next.name.toUpperCase()} • WAVE 1`, false);
+    this.audio.playWave(false);
+    this.syncHud();
+  }
+
+  private startRun(): void {
+    this.biomeStageIndex = 0;
+    this.applyBiome(this.currentBiome, false);
+    this.player.reset();
+    this.player.setBiome(this.currentBiome);
+
+    this.totalRunSeconds = 0;
+    this.score = 0;
+    this.level = 1;
+    this.xp = 0;
+    this.xpToNext = 45;
+    this.pendingUpgrades = 0;
+    this.unlockedSolarRain = false;
+    this.unlockedBlazingChakrams = false;
 
     this.phase = 'playing';
     this.input.setEnabled(true);
+    this.lastTimestamp = performance.now();
     this.arena.snapCameraTo(0, 0);
-    this.hud.showWaveToast('WAVE 1');
+    this.hud.showWaveToast(
+      `${this.currentBiome.name.toUpperCase()} • WAVE 1`,
+      false,
+    );
     this.audio.playWave(false);
     this.syncHud();
   }
@@ -188,7 +288,10 @@ export class GameEngine {
       this.unlockedSolarRain = true;
       this.audio.playBeaconBurst();
       this.arena.addShake(0.32);
-      this.hud.showWaveToast('EVOLVED: SOLAR RAIN VOLLEY!', true);
+      this.hud.showWaveToast(
+        `EVOLVED: ${this.currentBiome.kitSummary.evolutionA.name.toUpperCase()}!`,
+        true,
+      );
     } else if (
       !this.unlockedBlazingChakrams &&
       this.player.hasBlazingChakrams()
@@ -196,10 +299,13 @@ export class GameEngine {
       this.unlockedBlazingChakrams = true;
       this.audio.playBeaconBurst();
       this.arena.addShake(0.32);
-      this.hud.showWaveToast('EVOLVED: BLAZING ORBIT CHAKRAMS!', true);
+      this.hud.showWaveToast(
+        `EVOLVED: ${this.currentBiome.kitSummary.evolutionB.name.toUpperCase()}!`,
+        true,
+      );
     }
 
-    // If a Pharaoh Relic Chest queued another pick, present it immediately
+    // If a Relic Chest queued another pick, present it immediately
     if (this.pendingUpgrades > 0) {
       this.pendingUpgrades -= 1;
       this.openUpgradeModal();
@@ -240,18 +346,25 @@ export class GameEngine {
       pool[j] = tmp;
     }
 
-    const options: UpgradeOption[] = pool.slice(0, 3).map((meta) => ({
-      id: meta.id,
-      title: meta.title,
-      description: meta.description,
-      icon: meta.icon,
-      accent: meta.accent,
-      rarity: meta.rarity,
-      level: this.player.upgrades[meta.id],
-      maxLevel: meta.maxLevel,
-    }));
+    const options: UpgradeOption[] = pool.slice(0, 3).map((meta) => {
+      const override = this.currentBiome.upgradeOverrides[meta.id];
+      return {
+        id: meta.id,
+        title: override?.title ?? meta.title,
+        description: override?.description ?? meta.description,
+        icon: override?.icon ?? meta.icon,
+        accent: meta.accent,
+        rarity: meta.rarity,
+        level: this.player.upgrades[meta.id],
+        maxLevel: meta.maxLevel,
+      };
+    });
 
-    this.hud.showUpgradeModal(options, this.player.upgrades);
+    this.hud.showUpgradeModal(
+      options,
+      this.player.upgrades,
+      this.player.getEvolutions(),
+    );
     this.syncHud();
   }
 
@@ -298,6 +411,7 @@ export class GameEngine {
 
   private updatePlaying(dt: number): void {
     this.elapsedSeconds += dt;
+    this.totalRunSeconds += dt;
 
     // Combo decay timer
     if (this.comboTimer > 0) {
@@ -308,17 +422,17 @@ export class GameEngine {
       }
     }
 
-    // Escalate wave every 20 seconds (smoother Wave 1 ramp)
-    const nextWave = 1 + Math.floor(this.elapsedSeconds / 20);
+    // Escalate waves 1–10 every 20 seconds, locking on Wave 10 for the Biome Lord
+    const nextWave = Math.min(10, 1 + Math.floor(this.elapsedSeconds / 20));
     if (nextWave > this.wave) {
       this.wave = nextWave;
-      const isBossWave = this.wave % 5 === 0;
-      this.hud.showWaveToast(
-        isBossWave ? `PHARAOH WARLORD • WAVE ${this.wave}` : `WAVE ${this.wave}`,
-        isBossWave,
-      );
-      this.audio.playWave(isBossWave);
-      if (isBossWave) {
+      if (this.wave === 10 && !this.wave10BossSpawned) {
+        this.wave10BossSpawned = true;
+        this.hud.showWaveToast(
+          `FINAL WAVE 10 • ${this.currentBiome.bossName.toUpperCase()}!`,
+          true,
+        );
+        this.audio.playWave(true);
         this.enemies.queueSpawn(
           'warlord',
           this.wave,
@@ -326,14 +440,57 @@ export class GameEngine {
           this.player.position.z,
           'gate',
           (gateIdx, dur) => this.arena.pulseGate(gateIdx, dur),
+          true,
         );
+      } else if (this.wave === 5) {
+        this.hud.showWaveToast(
+          `${this.currentBiome.bossName.toUpperCase()} • WAVE 5`,
+          true,
+        );
+        this.audio.playWave(true);
+        this.enemies.queueSpawn(
+          'warlord',
+          this.wave,
+          this.player.position.x,
+          this.player.position.z,
+          'gate',
+          (gateIdx, dur) => this.arena.pulseGate(gateIdx, dur),
+          false,
+        );
+      } else {
+        this.hud.showWaveToast(`WAVE ${this.wave}/10`, false);
+        this.audio.playWave(false);
       }
     }
 
     const moveInput = this.input.getVector();
     this.player.update(moveInput, dt);
 
-    // Sunstone Beacon update & full-charge shockwave
+    // 3D Wave 10 Realm Transition Portal check
+    if (this.portal.active) {
+      const entered = this.portal.update(
+        this.player.position.x,
+        this.player.position.z,
+        this.player.radius,
+        dt,
+      );
+      if (entered) {
+        this.portal.reset();
+        this.input.setEnabled(false);
+        this.audio.playLevelUp();
+        if (this.score > this.bestScore) {
+          this.bestScore = this.score;
+          this.saveBestScore(this.bestScore);
+        }
+        this.phase = getNextBiome(this.currentBiome.id)
+          ? 'biomeClear'
+          : 'victory';
+        this.syncHud();
+        return;
+      }
+    }
+
+    // Realm Beacon update & full-charge shockwave
     const beaconResult = this.beacon.update(
       this.player.position.x,
       this.player.position.z,
@@ -344,25 +501,70 @@ export class GameEngine {
       this.triggerBeaconShockwave();
     }
 
-    // Sunstone Nova upgrade pulse
+    // Periodic Nova / Glacial Ring / Tidal Surge pulse
     const nova = this.player.updateNovaReady(dt);
     if (nova) {
-      this.triggerRadialShockwave(
-        this.player.position.x,
-        this.player.position.z,
-        nova.radius,
-        nova.damage,
-      );
+      if (nova.kind === 'frost') {
+        this.enemies.chillEnemiesInRadius(
+          this.player.position.x,
+          this.player.position.z,
+          nova.radius,
+          3.0,
+        );
+      }
+      if (nova.damage > 0) {
+        this.triggerRadialShockwave(
+          this.player.position.x,
+          this.player.position.z,
+          nova.radius,
+          nova.damage,
+        );
+      } else {
+        const rSq = nova.radius * nova.radius;
+        for (const enemy of this.enemies.enemies) {
+          const edx = enemy.x - this.player.position.x;
+          const edz = enemy.z - this.player.position.z;
+          const dSq = edx * edx + edz * edz;
+          if (dSq <= rSq) {
+            const dist = Math.sqrt(dSq) || 1;
+            enemy.vx += (edx / dist) * 6.5;
+            enemy.vz += (edz / dist) * 6.5;
+          }
+        }
+      }
       this.audio.playBeaconBurst();
       this.arena.addShake(0.22);
     }
 
-    // Telegraphed wave-scaled enemy spawning
+    // Waterworld Whirlpool Sea Mines
+    const mineBlasts = this.player.updateWhirlpoolMines(
+      dt,
+      this.enemies.enemies,
+    );
+    for (const blast of mineBlasts) {
+      this.audio.playBeaconBurst();
+      this.arena.addShake(0.28);
+      this.enemies.spawnImpactRing(blast.x, blast.z, 0x4ae8dc, blast.radius);
+      this.triggerRadialShockwave(
+        blast.x,
+        blast.z,
+        blast.radius,
+        blast.damage,
+      );
+      this.spawnWorldPopup(blast.x, 1.7, blast.z, 'MAELSTROM!', 'gold');
+    }
+
+    // Telegraphed wave-scaled enemy spawning (paced down during Wave 10 Boss Lock)
+    const bossFightLock = this.wave10BossSpawned && !this.wave10BossDefeated;
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
-      const maxEnemies = 14 + this.wave * 4;
+      const maxEnemies = this.portal.active
+        ? 8
+        : bossFightLock
+          ? 18
+          : 14 + this.wave * 4;
       if (this.enemies.getActiveAndPendingCount() < maxEnemies) {
-        const batch = this.wave >= 5 ? 2 : 1;
+        const batch = bossFightLock || this.portal.active ? 1 : this.wave >= 5 ? 2 : 1;
         for (let i = 0; i < batch; i++) {
           const kind = this.pickEnemyKind();
           const useAmbushRing =
@@ -379,10 +581,17 @@ export class GameEngine {
         }
       }
       const baseInterval = Math.max(0.48, 1.7 - (this.wave - 1) * 0.11);
-      this.spawnTimer = this.beacon.active ? baseInterval * 0.82 : baseInterval;
+      const beaconAdjusted = this.beacon.active
+        ? baseInterval * 0.82
+        : baseInterval;
+      this.spawnTimer = this.portal.active
+        ? beaconAdjusted * 1.8
+        : bossFightLock
+          ? beaconAdjusted * 1.45
+          : beaconAdjusted;
     }
 
-    // Auto-aim target reticle, independent upper-body aim-while-running & auto-fire
+    // Auto-aim target reticle, independent upper-body/swivel aim & biome auto-fire
     const target = this.enemies.findNearest(
       this.player.position.x,
       this.player.position.z,
@@ -395,15 +604,22 @@ export class GameEngine {
     if (this.fireTimer <= 0 && target) {
       this.player.faceTowards(target.x, target.z);
       this.player.triggerMuzzleFlash();
-      this.projectiles.fireVolley(
-        this.player.position.x,
-        this.player.position.z,
-        target.x,
-        target.z,
-        this.player.getProjectileCount(),
-        this.player.getPierceCount(),
-        this.player.hasSolarRain(),
-      );
+      this.projectiles.fireBiomeVolley({
+        style: this.currentBiome.attackStyle,
+        originX: this.player.position.x,
+        originZ: this.player.position.z,
+        targetX: target.x,
+        targetZ: target.z,
+        facingAngle: this.player.getFacingAngle(),
+        count: this.player.getProjectileCount(),
+        pierceCount: this.player.getPierceCount(),
+        evolved: this.player.hasSolarRain(),
+        nearbyEnemies: this.enemies.findEnemiesInRange(
+          this.player.position.x,
+          this.player.position.z,
+          PLAYER_AUTO_AIM_RANGE,
+        ),
+      });
       this.audio.playShoot(this.playerInBeacon || this.feverActive);
       this.fireTimer = this.player.getFireInterval(
         this.playerInBeacon,
@@ -437,7 +653,10 @@ export class GameEngine {
         onWarlordSummon: (sx, sz) => {
           this.audio.playWave(true);
           this.arena.addShake(0.35);
-          this.hud.showWaveToast('WARLORD SUMMONS JACKALS!', true);
+          this.hud.showWaveToast(
+            `${this.currentBiome.bossName.toUpperCase()} SUMMONS PACK!`,
+            true,
+          );
           this.enemies.queuePackAt('jackal', this.wave, sx, sz, 3);
         },
       },
@@ -448,23 +667,30 @@ export class GameEngine {
     this.resolveProjectileHits();
     this.resolveShieldHits();
     this.resolvePlayerHits();
+    if (this.phase !== 'playing') {
+      return;
+    }
 
-    // Update interactive arena events (Sunstone Urns, Oasis Healing Lotus, Pharaoh Relic Chest)
+    // Update biome interactive props, healing mechanics & Relic Chests
     const interactResult = this.interactables.update(
       this.player.position.x,
       this.player.position.z,
       this.player.radius,
       dt,
     );
-    if (interactResult.healedLotus && interactResult.lotusPos) {
-      const healed = this.player.heal(1);
-      this.player.triggerSpeedSurge();
+    this.healingZoneCharge = interactResult.healingZoneCharge;
+
+    if (interactResult.healedEvent && interactResult.healPos) {
+      this.player.heal(1);
+      if (interactResult.healSpeedSurge) {
+        this.player.triggerSpeedSurge();
+      }
       this.audio.playPickup(true);
       this.spawnWorldPopup(
-        interactResult.lotusPos.x,
+        interactResult.healPos.x,
         1.6,
-        interactResult.lotusPos.z,
-        healed ? 'OASIS LOTUS • +1 HP & SURGE!' : 'OASIS LOTUS • SPEED SURGE!',
+        interactResult.healPos.z,
+        interactResult.healLabel,
         'heal',
       );
     }
@@ -477,7 +703,7 @@ export class GameEngine {
         'RELIC CHEST • 2× UPGRADE!',
         'gold',
       );
-      this.hud.showWaveToast('PHARAOH RELIC • DOUBLE UPGRADE!', true);
+      this.hud.showWaveToast('RELIC CHEST • DOUBLE UPGRADE!', true);
       this.pendingUpgrades += 1;
       this.openUpgradeModal();
       return;
@@ -526,11 +752,14 @@ export class GameEngine {
   private handleUrnBlast(blast: UrnBlastEvent, chainDepth = 0): void {
     this.audio.playBeaconBurst();
     this.arena.addShake(0.4);
+    if (blast.kind === 'frost') {
+      this.enemies.chillEnemiesInRadius(blast.x, blast.z, blast.radius, 3.8);
+    }
     this.spawnWorldPopup(
       blast.x,
       1.8,
       blast.z,
-      chainDepth > 0 ? 'CHAIN BLAST!' : 'URN BLAST!',
+      chainDepth > 0 ? 'CHAIN BLAST!' : blast.label,
       'gold',
     );
     this.triggerRadialShockwave(
@@ -553,7 +782,7 @@ export class GameEngine {
       this.beacon.x,
       2.2,
       this.beacon.z,
-      healed ? 'SUNSTONE BURST! +1 HP' : 'SUNSTONE BURST! +150',
+      healed ? 'BEACON BURST! +1 HP' : 'BEACON BURST! +150',
       healed ? 'heal' : 'gold',
     );
   }
@@ -574,6 +803,12 @@ export class GameEngine {
       const distSq = dx * dx + dz * dz;
       if (distSq <= radiusSq) {
         const dist = Math.sqrt(distSq) || 1;
+        const ex = e.x;
+        const ez = e.z;
+        const kind = e.kind;
+        const score = e.score;
+        const xp = e.xp;
+        const isRealmBoss = e.isRealmBoss;
         const killed = this.enemies.damageEnemy(
           e,
           damage,
@@ -581,17 +816,63 @@ export class GameEngine {
           (dz / dist) * 11,
         );
         if (killed) {
-          this.handleEnemyKilled(e.x, e.z, e.kind, e.score, e.xp);
+          this.handleEnemyKilled(ex, ez, kind, score, xp, isRealmBoss);
         }
       }
     }
 
-    // Chain-detonate nearby Explosive Sunstone Urns
+    // Chain-detonate nearby explosive props (Urns / Cryo Crystals / Powder Kegs)
     if (chainDepth < 2) {
       const chained = this.interactables.detonateUrnsInRadius(cx, cz, radius);
       for (const blast of chained) {
         this.handleUrnBlast(blast, chainDepth + 1);
       }
+    }
+  }
+
+  private applyCannonSplash(
+    hitX: number,
+    hitZ: number,
+    splashRadius: number,
+    splashDamage: number,
+    directHitEnemyId: number,
+  ): void {
+    this.enemies.spawnImpactRing(hitX, hitZ, 0xffb554, splashRadius);
+    const radiusSq = splashRadius * splashRadius;
+
+    for (let k = this.enemies.enemies.length - 1; k >= 0; k--) {
+      const other = this.enemies.enemies[k];
+      if (other.id === directHitEnemyId) continue;
+      const dx = other.x - hitX;
+      const dz = other.z - hitZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= radiusSq) {
+        const dist = Math.sqrt(distSq) || 1;
+        const ox = other.x;
+        const oz = other.z;
+        const kind = other.kind;
+        const score = other.score;
+        const xp = other.xp;
+        const isRealmBoss = other.isRealmBoss;
+        const killed = this.enemies.damageEnemy(
+          other,
+          splashDamage,
+          (dx / dist) * 7.5,
+          (dz / dist) * 7.5,
+        );
+        if (killed) {
+          this.handleEnemyKilled(ox, oz, kind, score, xp, isRealmBoss);
+        }
+      }
+    }
+
+    const splashedProps = this.interactables.detonateUrnsInRadius(
+      hitX,
+      hitZ,
+      splashRadius,
+    );
+    for (const blast of splashedProps) {
+      this.handleUrnBlast(blast, 0);
     }
   }
 
@@ -620,7 +901,7 @@ export class GameEngine {
       const p = this.projectiles.projectiles[i];
       let removed = false;
 
-      // Check Explosive Sunstone Urns along projectile flight path
+      // Check explosive props (Urns / Cryo Crystals / Powder Kegs) along projectile path
       const urnBlast = this.interactables.checkProjectileHit(
         p.x,
         p.z,
@@ -637,6 +918,7 @@ export class GameEngine {
       }
 
       for (let j = this.enemies.enemies.length - 1; j >= 0; j--) {
+        if (j >= this.enemies.enemies.length) continue;
         const e = this.enemies.enemies[j];
         if (p.hitEnemyIds.has(e.id)) continue;
 
@@ -645,8 +927,20 @@ export class GameEngine {
         const hitDist = e.radius + p.radius;
         if (dx * dx + dz * dz <= hitDist * hitDist) {
           p.hitEnemyIds.add(e.id);
+          const enemyId = e.id;
+          const enemyX = e.x;
+          const enemyZ = e.z;
+          const enemyKind = e.kind;
+          const enemyScore = e.score;
+          const enemyXp = e.xp;
+          const isRealmBoss = e.isRealmBoss;
+
+          if (p.appliesChill) {
+            this.enemies.applyChill(e, 2.8);
+          }
+
           const speed = Math.hypot(p.vx, p.vz) || 1;
-          const kb = 3.2;
+          const kb = p.splashRadius > 0 ? 4.4 : 3.2;
           const killed = this.enemies.damageEnemy(
             e,
             p.damage,
@@ -655,13 +949,36 @@ export class GameEngine {
           );
 
           if (killed) {
-            this.handleEnemyKilled(e.x, e.z, e.kind, e.score, e.xp);
+            this.handleEnemyKilled(
+              enemyX,
+              enemyZ,
+              enemyKind,
+              enemyScore,
+              enemyXp,
+              isRealmBoss,
+            );
+            if (p.shatterOnKill) {
+              this.projectiles.fireFrostSplinters(enemyX, enemyZ, 3);
+              this.enemies.spawnImpactRing(enemyX, enemyZ, 0x7eeeff, 2.8);
+            }
           } else {
             this.audio.playHit();
           }
 
+          if (p.splashRadius > 0) {
+            const splashDmg = Math.max(1, Math.ceil(p.damage * 0.7));
+            this.applyCannonSplash(
+              enemyX,
+              enemyZ,
+              p.splashRadius,
+              splashDmg,
+              enemyId,
+            );
+          }
+
           if (p.pierceLeft > 0) {
             p.pierceLeft -= 1;
+            j = Math.min(j, this.enemies.enemies.length);
           } else {
             this.projectiles.removeAt(i);
             removed = true;
@@ -691,6 +1008,12 @@ export class GameEngine {
           const pdx = e.x - this.player.position.x;
           const pdz = e.z - this.player.position.z;
           const dist = Math.hypot(pdx, pdz) || 1;
+          const ex = e.x;
+          const ez = e.z;
+          const kind = e.kind;
+          const score = e.score;
+          const xp = e.xp;
+          const isRealmBoss = e.isRealmBoss;
           const killed = this.enemies.damageEnemy(
             e,
             orb.damage,
@@ -698,7 +1021,7 @@ export class GameEngine {
             (pdz / dist) * 8.5,
           );
           if (killed) {
-            this.handleEnemyKilled(e.x, e.z, e.kind, e.score, e.xp);
+            this.handleEnemyKilled(ex, ez, kind, score, xp, isRealmBoss);
           } else {
             this.audio.playHit();
           }
@@ -740,6 +1063,56 @@ export class GameEngine {
     dz: number,
     attacker?: { vx: number; vz: number },
   ): boolean {
+    // Check Frost Aegis / Ironclad Hull Plating absorption first (preserves combo!)
+    const aegis = this.player.tryAbsorbWithAegis();
+    if (aegis.absorbed) {
+      this.audio.playBeaconBurst();
+      this.arena.addShake(0.3);
+      const ringColor = aegis.kind === 'frost' ? 0x7eeeff : 0xf5ca73;
+      this.enemies.spawnImpactRing(
+        this.player.position.x,
+        this.player.position.z,
+        ringColor,
+        aegis.radius,
+      );
+      if (aegis.kind === 'frost') {
+        this.enemies.chillEnemiesInRadius(
+          this.player.position.x,
+          this.player.position.z,
+          aegis.radius,
+          3.6,
+        );
+        this.triggerRadialShockwave(
+          this.player.position.x,
+          this.player.position.z,
+          aegis.radius,
+          1,
+        );
+      } else {
+        const rSq = aegis.radius * aegis.radius;
+        for (const enemy of this.enemies.enemies) {
+          const edx = enemy.x - this.player.position.x;
+          const edz = enemy.z - this.player.position.z;
+          const dSq = edx * edx + edz * edz;
+          if (dSq <= rSq) {
+            const dist = Math.sqrt(dSq) || 1;
+            enemy.vx += (edx / dist) * 11;
+            enemy.vz += (edz / dist) * 11;
+          }
+        }
+      }
+      this.spawnWorldPopup(
+        this.player.position.x,
+        1.85,
+        this.player.position.z,
+        aegis.kind === 'frost'
+          ? 'FROST AEGIS SHATTER!'
+          : 'IRONCLAD HULL BLOCKED!',
+        'gold',
+      );
+      return false;
+    }
+
     const tookDamage = this.player.takeDamage(1);
     if (!tookDamage) return false;
 
@@ -777,6 +1150,7 @@ export class GameEngine {
     kind: EnemyKind,
     baseScore: number,
     xp: number,
+    isRealmBoss = false,
   ): void {
     // Ramp kill-streak combo & ignite Sunstone Fever at 12+ streak
     this.comboCount += 1;
@@ -812,10 +1186,38 @@ export class GameEngine {
       totalMult > 1 || kind === 'warlord' ? 'gold' : 'score',
     );
 
+    if (isRealmBoss && !this.wave10BossDefeated) {
+      this.wave10BossDefeated = true;
+      this.clearedBiomes = markBiomeCleared(this.currentBiome.id);
+      const next = getNextBiome(this.currentBiome.id);
+      const portalColor = next
+        ? next.atmosphere.portalColor
+        : this.currentBiome.atmosphere.portalColor;
+      const portalLabel = next ? next.name : 'GRAND VICTORY';
+      this.portal.open(0, 0, portalColor, portalLabel);
+      this.audio.playBeaconBurst();
+      this.hud.showWaveToast(
+        next
+          ? `REALM PORTAL OPEN — ENTER TO TRAVEL TO ${next.name.toUpperCase()}`
+          : 'ALL REALMS CONQUERED — ENTER VICTORY PORTAL!',
+        true,
+      );
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        this.pickups.spawnShard(
+          x + Math.cos(a) * 1.5,
+          z + Math.sin(a) * 1.5,
+          Math.round(xp / 4),
+          true,
+        );
+      }
+      return;
+    }
+
     if (kind === 'warlord') {
-      // Pharaoh Warlord drops a Treasure Relic Chest + celebratory golden shards
+      // Mid-stage Biome Lord drops a Treasure Relic Chest + celebratory golden shards
       this.interactables.spawnRelicChest(x, z);
-      this.hud.showWaveToast('PHARAOH RELIC CHEST DROPPED!', true);
+      this.hud.showWaveToast('RELIC CHEST DROPPED!', true);
       for (let k = 0; k < 4; k++) {
         const a = (k / 4) * Math.PI * 2;
         this.pickups.spawnShard(
@@ -849,6 +1251,9 @@ export class GameEngine {
     const beaconScreenPos = this.beacon.active
       ? this.arena.projectToScreen(this.beacon.x, 1.5, this.beacon.z)
       : null;
+    const portalScreenPos = this.portal.active
+      ? this.arena.projectToScreen(this.portal.x, 2.2, this.portal.z)
+      : null;
     const gateWarningScreenPos =
       this.phase === 'playing'
         ? this.arena.getOffscreenPulsingGateScreenPos(
@@ -856,6 +1261,11 @@ export class GameEngine {
             this.player.position.z,
           )
         : null;
+    const aegis = this.player.getAegisState();
+    const biomeIndex = Math.max(
+      0,
+      ACTIVE_BIOMES.findIndex((b) => b.id === this.currentBiome.id),
+    );
 
     this.hud.render({
       phase: this.phase,
@@ -867,7 +1277,8 @@ export class GameEngine {
       wave: this.wave,
       score: this.score,
       bestScore: Math.max(this.bestScore, this.score),
-      elapsedSeconds: this.elapsedSeconds,
+      elapsedSeconds:
+        this.phase === 'victory' ? this.totalRunSeconds : this.elapsedSeconds,
       beaconActive: this.beacon.active,
       beaconRemaining: this.beacon.remaining,
       beaconCharge: this.beacon.charge,
@@ -882,6 +1293,22 @@ export class GameEngine {
       evolutions: this.player.getEvolutions(),
       muted: this.audio.isMuted(),
       upgrades: this.player.upgrades,
+      biomeId: this.currentBiome.id,
+      biomeName: this.currentBiome.name,
+      biomeAccent: this.currentBiome.accentHex,
+      biomeIndex,
+      totalBiomes: ACTIVE_BIOMES.length,
+      wave10BossActive:
+        this.wave10BossSpawned &&
+        !this.wave10BossDefeated &&
+        this.enemies.hasActiveRealmBoss(),
+      realmPortalOpen: this.portal.active,
+      portalScreenPos,
+      aegisVisible: aegis.visible,
+      aegisReady: aegis.ready,
+      aegisCharge: aegis.charge,
+      healingZoneCharge: this.healingZoneCharge,
+      clearedBiomes: this.clearedBiomes,
     });
   }
 
