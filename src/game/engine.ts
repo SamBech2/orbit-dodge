@@ -16,10 +16,7 @@ import { HudController } from '../ui/hud';
 import { CharacterShowcase } from '../ui/showcase';
 import { SoundEngine } from './audio';
 import {
-  ACTIVE_BIOMES,
-  DESERT_BIOME,
-  getBiomeConfig,
-  getNextBiome,
+  createShuffledBiomeOrder,
   loadClearedBiomes,
   markBiomeCleared,
   type BiomeConfig,
@@ -95,8 +92,11 @@ export class GameEngine {
     zoneDanger: false,
   };
 
-  private currentBiome: BiomeConfig = DESERT_BIOME;
+  private runBiomeOrder: BiomeConfig[] = createShuffledBiomeOrder();
+  private manualStartBiome: BiomeId | null = null;
+  private currentBiome: BiomeConfig = this.runBiomeOrder[0];
   private biomeStageIndex = 0;
+  private hasStartedOnce = false;
   private clearedBiomes: BiomeId[] = [];
   private wave10BossSpawned = false;
   private wave10BossDefeated = false;
@@ -160,8 +160,11 @@ export class GameEngine {
     this.bestScore = this.loadBestScore();
     this.clearedBiomes = loadClearedBiomes();
 
-    setActiveArenaLayout(this.currentBiome.layout);
-    this.beacon.setBiomeTheme(this.currentBiome.atmosphere.beaconColor);
+    // Boot directly onto the randomly rolled starting biome backdrop
+    this.applyBiome(this.currentBiome, false);
+    this.player.reset();
+    this.player.setBiome(this.currentBiome);
+    this.arena.snapCameraTo(0, 0);
 
     this.hud = new HudController({
       onStart: () => {
@@ -174,6 +177,7 @@ export class GameEngine {
         this.startRun();
       },
       onPauseToggle: () => this.togglePause(),
+      onReturnToMenu: () => this.returnToMainMenu(),
       onMuteToggle: () => {
         this.audio.toggleMute();
         this.syncHud();
@@ -208,15 +212,36 @@ export class GameEngine {
     this.hud.dispose();
     this.showcase.dispose();
     this.arenaEvents.dispose();
+    this.pickups.dispose();
     this.portal.dispose();
     this.player.dispose();
     this.arena.dispose();
   }
 
-  private selectBiome(id: BiomeId): void {
-    const config = getBiomeConfig(id);
+  private getNextRunBiome(): BiomeConfig | null {
+    return this.runBiomeOrder[this.biomeStageIndex + 1] ?? null;
+  }
+
+  private rollFreshBiomeOrder(avoidFirstId?: BiomeId): BiomeConfig[] {
+    const order = createShuffledBiomeOrder(this.manualStartBiome);
+    if (!this.manualStartBiome && avoidFirstId && order[0].id === avoidFirstId) {
+      const swapIdx = 1 + Math.floor(Math.random() * (order.length - 1));
+      const tmp = order[0];
+      order[0] = order[swapIdx];
+      order[swapIdx] = tmp;
+    }
+    return order;
+  }
+
+  private selectBiome(id: BiomeId | null): void {
+    this.manualStartBiome = id;
+    this.runBiomeOrder = this.rollFreshBiomeOrder(
+      id === null ? this.currentBiome.id : undefined,
+    );
+    const config = this.runBiomeOrder[0];
     this.currentBiome = config;
     this.biomeStageIndex = 0;
+    this.hasStartedOnce = false;
 
     if (this.phase === 'start') {
       this.applyBiome(config, false);
@@ -225,6 +250,27 @@ export class GameEngine {
       this.arena.snapCameraTo(0, 0);
       this.syncHud();
     }
+  }
+
+  private returnToMainMenu(): void {
+    if (this.score > this.bestScore) {
+      this.bestScore = this.score;
+      this.saveBestScore(this.bestScore);
+    }
+    this.hud.hideUpgradeModal();
+    this.input.setEnabled(false);
+    this.phase = 'start';
+    this.biomeStageIndex = 0;
+    this.manualStartBiome = null;
+    this.runBiomeOrder = this.rollFreshBiomeOrder(this.currentBiome.id);
+    this.currentBiome = this.runBiomeOrder[0];
+    this.hasStartedOnce = false;
+
+    this.applyBiome(this.currentBiome, false);
+    this.player.reset();
+    this.player.setBiome(this.currentBiome);
+    this.arena.snapCameraTo(0, 0);
+    this.syncHud();
   }
 
   private applyBiome(config: BiomeConfig, carryOverBuild: boolean): void {
@@ -278,7 +324,7 @@ export class GameEngine {
 
   private advanceToNextBiome(): void {
     if (this.phase !== 'biomeClear') return;
-    const next = getNextBiome(this.currentBiome.id);
+    const next = this.getNextRunBiome();
     if (!next) {
       if (this.score > this.bestScore) {
         this.bestScore = this.score;
@@ -290,8 +336,8 @@ export class GameEngine {
       return;
     }
 
-    // Prestige Reset + Realm Mastery: keep cumulative score, +1 permanent Max HP (cap 8)
-    // and +10% Realm Mastery per cleared realm while crafting a fresh build for the new biome!
+    // Cross-realm carryover: keep top 3 universal upgrades (Lv.2), all Relics,
+    // +1 permanent Max HP, and Realm Mastery stacks while crafting the new biome's kit!
     this.biomeStageIndex += 1;
     this.level = 1;
     this.xp = 0;
@@ -316,7 +362,17 @@ export class GameEngine {
   }
 
   private startRun(): void {
+    // Re-shuffle on restarts so every run rotates to a fresh starting biome & 6-realm order;
+    // on the first Enter Arena click from the start screen, keep the freshly rolled preview biome.
+    if (this.hasStartedOnce) {
+      this.runBiomeOrder = this.rollFreshBiomeOrder(this.currentBiome.id);
+    } else if (this.manualStartBiome) {
+      this.runBiomeOrder = createShuffledBiomeOrder(this.manualStartBiome);
+    }
+    this.hasStartedOnce = true;
     this.biomeStageIndex = 0;
+    this.currentBiome = this.runBiomeOrder[0];
+
     this.applyBiome(this.currentBiome, false);
     this.player.reset();
     this.player.setBiome(this.currentBiome);
@@ -340,7 +396,7 @@ export class GameEngine {
     this.lastTimestamp = performance.now();
     this.arena.snapCameraTo(0, 0);
     this.hud.showWaveToast(
-      `${this.currentBiome.name.toUpperCase()} • WAVE 1`,
+      `${this.currentBiome.name.toUpperCase()} • REALM 1/${this.runBiomeOrder.length}`,
       false,
     );
     this.audio.playWave(false);
@@ -853,9 +909,7 @@ export class GameEngine {
           this.bestScore = this.score;
           this.saveBestScore(this.bestScore);
         }
-        this.phase = getNextBiome(this.currentBiome.id)
-          ? 'biomeClear'
-          : 'victory';
+        this.phase = this.getNextRunBiome() ? 'biomeClear' : 'victory';
         this.syncHud();
         return;
       }
@@ -1304,8 +1358,8 @@ export class GameEngine {
       dt,
     );
     if (collected.count > 0) {
-      this.player.triggerPop(1.14);
-      this.audio.playPickup(collected.hasGold);
+      this.player.triggerPop(collected.hasMega ? 1.24 : 1.14);
+      this.audio.playPickup(collected.hasGold || collected.hasMega);
       if (collected.hasGold && this.player.hasRelic('stormMagnet')) {
         this.player.triggerSpeedSurge(1.8);
       }
@@ -1319,8 +1373,8 @@ export class GameEngine {
         this.player.position.x,
         1.55,
         this.player.position.z,
-        `+${collected.xp} XP`,
-        collected.hasGold ? 'gold' : 'xp',
+        collected.hasMega ? `MEGA XP +${collected.xp}!` : `+${collected.xp} XP`,
+        collected.hasGold || collected.hasMega ? 'gold' : 'xp',
       );
       if (this.xp >= this.xpToNext) {
         this.triggerLevelUp();
@@ -2041,7 +2095,7 @@ export class GameEngine {
     if (isRealmBoss && !this.wave10BossDefeated) {
       this.wave10BossDefeated = true;
       this.clearedBiomes = markBiomeCleared(this.currentBiome.id);
-      const next = getNextBiome(this.currentBiome.id);
+      const next = this.getNextRunBiome();
       const portalColor = next
         ? next.atmosphere.portalColor
         : this.currentBiome.atmosphere.portalColor;
@@ -2115,16 +2169,13 @@ export class GameEngine {
         : null;
     const aegis = this.player.getAegisState();
     const dash = this.player.getDashState();
-    const biomeIndex = Math.max(
-      0,
-      ACTIVE_BIOMES.findIndex((b) => b.id === this.currentBiome.id),
-    );
 
     this.audio.setBiomeAmbience(
       this.currentBiome.id,
       this.phase === 'playing',
     );
 
+    const nextBiome = this.getNextRunBiome();
     this.hud.render({
       phase: this.phase,
       hp: this.player.hp,
@@ -2155,8 +2206,10 @@ export class GameEngine {
       biomeId: this.currentBiome.id,
       biomeName: this.currentBiome.name,
       biomeAccent: this.currentBiome.accentHex,
-      biomeIndex,
-      totalBiomes: ACTIVE_BIOMES.length,
+      biomeIndex: this.biomeStageIndex,
+      totalBiomes: this.runBiomeOrder.length,
+      nextBiomeId: nextBiome ? nextBiome.id : null,
+      randomBiomeOrder: this.manualStartBiome === null,
       wave10BossActive:
         this.wave10BossSpawned &&
         !this.wave10BossDefeated &&

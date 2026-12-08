@@ -1,7 +1,6 @@
 import {
   ACTIVE_BIOMES,
   getBiomeConfig,
-  getNextBiome,
   type BiomeConfig,
 } from '../game/biomes';
 import { UPGRADE_CATALOG } from '../game/constants';
@@ -27,6 +26,7 @@ export interface HudCallbacks {
   onStart: () => void;
   onRestart: () => void;
   onPauseToggle: () => void;
+  onReturnToMenu: () => void;
   onMuteToggle: () => void;
   onOpenShowcase: () => void;
   onSelectUpgrade: (id: UpgradeId) => void;
@@ -34,7 +34,7 @@ export interface HudCallbacks {
   onRerollUpgrades: () => void;
   onBanishUpgrade: (id: UpgradeId) => void;
   onDash: () => void;
-  onSelectBiome: (id: BiomeId) => void;
+  onSelectBiome: (id: BiomeId | null) => void;
   onAdvanceBiome: () => void;
 }
 
@@ -255,11 +255,17 @@ export class HudController {
     this.requireEl('restart-btn').addEventListener('click', () => {
       this.callbacks.onRestart();
     });
+    this.requireEl('gameover-menu-btn').addEventListener('click', () => {
+      this.callbacks.onReturnToMenu();
+    });
     this.requireEl('resume-btn').addEventListener('click', () => {
       this.callbacks.onPauseToggle();
     });
     this.requireEl('pause-restart-btn').addEventListener('click', () => {
       this.callbacks.onRestart();
+    });
+    this.requireEl('pause-menu-btn').addEventListener('click', () => {
+      this.callbacks.onReturnToMenu();
     });
     this.requireEl('next-biome-btn').addEventListener('click', () => {
       this.callbacks.onAdvanceBiome();
@@ -268,8 +274,7 @@ export class HudController {
       this.callbacks.onRestart();
     });
     this.requireEl('victory-endless-btn').addEventListener('click', () => {
-      this.callbacks.onSelectBiome('desert');
-      this.callbacks.onRestart();
+      this.callbacks.onReturnToMenu();
     });
     this.pauseBtn.addEventListener('click', () => {
       this.callbacks.onPauseToggle();
@@ -278,7 +283,7 @@ export class HudController {
       this.callbacks.onMuteToggle();
     });
 
-    this.renderBiomeSelector('desert', []);
+    this.renderBiomeSelector('desert', [], true);
     window.addEventListener('keydown', this.handleKeyDown);
   }
 
@@ -485,10 +490,14 @@ export class HudController {
       snapshot.muted ? 'Unmute audio' : 'Mute audio',
     );
 
-    const biomeSig = `${snapshot.biomeId}|${snapshot.clearedBiomes.join(',')}`;
+    const biomeSig = `${snapshot.biomeId}|${snapshot.randomBiomeOrder ? 1 : 0}|${snapshot.clearedBiomes.join(',')}`;
     if (biomeSig !== this.lastBiomeSelectorSig) {
       this.lastBiomeSelectorSig = biomeSig;
-      this.renderBiomeSelector(snapshot.biomeId, snapshot.clearedBiomes);
+      this.renderBiomeSelector(
+        snapshot.biomeId,
+        snapshot.clearedBiomes,
+        snapshot.randomBiomeOrder,
+      );
     }
 
     if (snapshot.phase !== this.lastPhase) {
@@ -693,10 +702,45 @@ export class HudController {
   private renderBiomeSelector(
     selectedBiomeId: BiomeId,
     clearedBiomes: BiomeId[],
+    randomBiomeOrder: boolean,
   ): void {
     this.biomeSelector.innerHTML = '';
+
+    // Default full-width Random Realm Rotation card
+    const previewBiome = getBiomeConfig(selectedBiomeId);
+    const randomCard = document.createElement('button');
+    randomCard.type = 'button';
+    randomCard.className = randomBiomeOrder
+      ? 'biome-card random-biome-card selected'
+      : 'biome-card random-biome-card';
+    randomCard.setAttribute('role', 'radio');
+    randomCard.setAttribute('aria-checked', String(randomBiomeOrder));
+    randomCard.style.setProperty('--biome-accent', previewBiome.accentHex);
+
+    const randTop = document.createElement('div');
+    randTop.className = 'biome-card-top';
+    const randTitle = document.createElement('span');
+    randTitle.className = 'biome-name';
+    randTitle.textContent = '🎲 Random Realm Rotation';
+    const randTag = document.createElement('span');
+    randTag.className = 'biome-cleared-badge';
+    randTag.textContent = randomBiomeOrder ? 'ACTIVE' : 'SHUFFLE ALL 6';
+    randTop.append(randTitle, randTag);
+
+    const randSub = document.createElement('span');
+    randSub.className = 'biome-kit';
+    randSub.textContent = randomBiomeOrder
+      ? `Starting in ${previewBiome.name} — tap to re-roll, or pick any realm below (remaining 5 stay shuffled)`
+      : 'Tap to rotate to a random starting realm and shuffle all 6 realms every run';
+
+    randomCard.append(randTop, randSub);
+    randomCard.addEventListener('click', () => {
+      this.callbacks.onSelectBiome(null);
+    });
+    this.biomeSelector.appendChild(randomCard);
+
     for (const biome of ACTIVE_BIOMES) {
-      const isSelected = biome.id === selectedBiomeId;
+      const isSelected = !randomBiomeOrder && biome.id === selectedBiomeId;
       const isCleared = clearedBiomes.includes(biome.id);
 
       const card = document.createElement('button');
@@ -771,7 +815,9 @@ export class HudController {
       this.biomeClearCarryover.appendChild(chip);
     }
 
-    const nextBiome = getNextBiome(snapshot.biomeId);
+    const nextBiome = snapshot.nextBiomeId
+      ? getBiomeConfig(snapshot.nextBiomeId)
+      : null;
     if (nextBiome) {
       this.nextBiomePreview.classList.remove('hidden');
       this.nextBiomePreview.style.setProperty(
