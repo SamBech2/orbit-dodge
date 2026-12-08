@@ -35,6 +35,15 @@ export interface EnemyUpdateCallbacks {
   onVenomTick?: (enemy: EnemyEntity, damage: number) => void;
   onEliteMaterialize?: (x: number, z: number, affix: EliteAffix) => void;
   onVolatileDetonate?: (x: number, z: number, radius: number) => void;
+  getEnvModifier?: (
+    x: number,
+    z: number,
+  ) => {
+    speedMult: number;
+    pushX: number;
+    pushZ: number;
+    frictionMult: number;
+  };
 }
 
 /** Emitted when an elite dies so the engine can grant bonus rewards. */
@@ -1178,9 +1187,16 @@ export class EnemyManager {
 
       const zoneMult = getHazardZoneSpeedMultiplier(e.x, e.z);
       const chillMult = e.chillTimer > 0 ? 0.65 : 1.0;
-      const blend = 1 - Math.exp(-8.5 * dt);
-      e.vx += (targetVx * zoneMult * chillMult - e.vx) * blend;
-      e.vz += (targetVz * zoneMult * chillMult - e.vz) * blend;
+      const env = callbacks?.getEnvModifier?.(e.x, e.z);
+      const envSpeed = env ? env.speedMult : 1;
+      const envFriction = env ? env.frictionMult : 1;
+      const envPushX = env ? env.pushX : 0;
+      const envPushZ = env ? env.pushZ : 0;
+      const blend = 1 - Math.exp(-8.5 * envFriction * dt);
+      e.vx +=
+        (targetVx * zoneMult * chillMult * envSpeed + envPushX - e.vx) * blend;
+      e.vz +=
+        (targetVz * zoneMult * chillMult * envSpeed + envPushZ - e.vz) * blend;
 
       e.x += e.vx * dt;
       e.z += e.vz * dt;

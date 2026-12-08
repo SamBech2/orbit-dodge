@@ -114,3 +114,25 @@ Tuning for all of the following lives in `src/game/constants.ts` (section *Sprin
    - From **Wave 4**, normal spawns can roll an affix. The chance starts at 7%, adds 1.2% per wave and 2% per cleared realm, and is capped at 20%. Elites are 16% larger, have a pulsing ground ring and an HP bar in the affix color, and show a labelled pop-up when they spawn.
    - **Hasted:** ×1.45 speed, ×1.6 HP. **Armored:** ×2.6 HP, takes only 35% knockback. **Volatile:** ×1.8 HP; on death it leaves a **0.8 s fuse ring** and then explodes (radius 3.8), hurting the player *and* nearby enemies. **Splitting:** ×1.7 HP; on death it splits into two smaller, weaker copies.
    - Rewards: ×2.5 score and XP, plus a burst of 3 gold shards and an **ELITE SLAIN!** pop-up.
+
+## v13 Sprint 2 — Living Arenas (`feat/v13-living-arenas`)
+
+All Sprint 2 logic lives in `src/entities/arenaEvents.ts` (`ArenaEventManager`) with tuning in `src/game/constants.ts`.
+
+1. **Per-Biome Dynamic Wave Events (Wave 3+, recurring every 13.5–19s with 2.2s telegraph):**
+   - **Desert — Sandstorm:** Directional wind gust pushes both player and enemies while sweeping sand streaks fill the air and fog tightens (`0.64×`). Taking shelter in the NW Oasis cuts wind push to `25%`.
+   - **Tundra — Black Ice Squall:** 5 telegraphed glossy ice patches freeze across the basin alongside a chilly crosswind. Moving across Black Ice drastically reduces friction (`0.2×`) and boosts slide speed (`+18%`); standing in the Thermal Spring cancels the slip.
+   - **Rainforest — Vine Snare Bloom:** 6 telegraphed thorn coils erupt across the clearing, slowing (`0.42×`) and poisoning enemies (`applyVenom`) while slowing the player (`0.54×`) unless you dash through them.
+   - **Alpine — Avalanche Lanes:** 2–3 wide telegraphed snow lanes sweep across the pass with tumbling boulders, dealing `1 HP` to the player (dashable) and `3` scaled damage + heavy knockback (`14`) to enemies.
+   - **Volcanic — Meteor Shower:** Staggered crimson target rings track the arena as burning meteors crash down, dealing AoE damage (`1 HP` player, `3.5` enemies) and leaving short-lived `3.6s` burning lava pools.
+   - **Waterworld — Roaming Maelstroms:** 3 drifting whirlpools pull ships and sea foes toward their vortex centers (dash breaks free) and damage anything caught inside the eye.
+2. **Tactical Biome Hazard Zones (upgraded from flat 8–14% slows):**
+   - **Desert Oasis:** Heavily slows enemies (`0.65×`), shelters from Sandstorms, and grants `+15%` fire rate.
+   - **Tundra Thermal Spring:** Scalds enemies (`1 dmg / 0.9s`) and grants Black Ice immunity in addition to healing charge.
+   - **Rainforest Mire:** Bogs down (`0.62×`) and poisons enemies (`applyVenom`) lured through the pool.
+   - **Alpine Stormwell:** Grants `+22%` speed and `1.4×` dash recharge while shocking enemies (`1 dmg / 1.1s` + knockback).
+   - **Volcanic Forge Vent:** Scorches enemies (`1.2 dmg / 0.7s`) and grants **Forge Overcharge (`+35%` damage)**, but staying inside continuously for `1.85s` triggers a heat burn (`1 HP`), creating an intentional dash-in / dash-out rhythm.
+   - **Waterworld Coral Shoals:** Scrapes and slows enemies (`0.58×`, `1 dmg / 1.2s`) while boosting player ship reload speed by `+20%`.
+3. **Waves 8–10 Arena Shrink:**
+   - Starting at Wave 8, a biome-themed outer hazard wall smoothly shrinks the safe radius from `48` → `41.5` (W8) → `36.5` (W9) → `32.5` (W10), escalating pressure for the Wave 10 Biome Lord fight.
+   - Beacons automatically spawn inside the current safe radius, lingering outside triggers an urgent HUD warning + periodic `1 HP` damage every `1.4s`, and defeating the Wave 10 Boss recedes the boundary cleanly when the Realm Portal opens.

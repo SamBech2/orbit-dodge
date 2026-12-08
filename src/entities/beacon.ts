@@ -187,7 +187,12 @@ export class SunstoneBeacon {
     return dx * dx + dz * dz <= this.radius * this.radius;
   }
 
-  public update(playerX: number, playerZ: number, dt: number): BeaconUpdateResult {
+  public update(
+    playerX: number,
+    playerZ: number,
+    dt: number,
+    maxSafeRadius = ARENA_RADIUS,
+  ): BeaconUpdateResult {
     // Update shockwave animation even if beacon expires
     if (this.shockwaveTimer > 0) {
       this.shockwaveTimer = Math.max(0, this.shockwaveTimer - dt);
@@ -202,7 +207,7 @@ export class SunstoneBeacon {
     if (!this.active) {
       this.cooldownTimer -= dt;
       if (this.cooldownTimer <= 0) {
-        this.spawn();
+        this.spawn(maxSafeRadius);
       }
       return { playerInside: false, justCharged: false };
     }
@@ -250,12 +255,16 @@ export class SunstoneBeacon {
     return { playerInside: inside, justCharged };
   }
 
-  private spawn(): void {
+  private spawn(maxSafeRadius = ARENA_RADIUS): void {
     let bx = 0;
     let bz = 0;
+    const maxDist = Math.max(
+      8,
+      Math.min(ARENA_RADIUS - BEACON_RADIUS - 6.5, maxSafeRadius - BEACON_RADIUS - 2.5),
+    );
     for (let attempt = 0; attempt < 24; attempt++) {
       const angle = Math.random() * Math.PI * 2;
-      const dist = 4.5 + Math.random() * (ARENA_RADIUS - BEACON_RADIUS - 6.5);
+      const dist = 4.5 + Math.random() * Math.max(2, maxDist - 4.5);
       const cx = Math.cos(angle) * dist;
       const cz = Math.sin(angle) * dist;
       if (!intersectsArenaStatics(cx, cz, BEACON_RADIUS + 0.6)) {

@@ -960,10 +960,15 @@ export class Player {
     );
   }
 
-  public getFireInterval(beaconBoost: boolean, feverActive = false): number {
+  public getFireInterval(
+    beaconBoost: boolean,
+    feverActive = false,
+    zoneFireMult = 1,
+  ): number {
     let rateMult =
       (1 + this.upgrades.fireRate * 0.22) *
-      (1 + this.realmMasteryStacks * 0.1);
+      (1 + this.realmMasteryStacks * 0.1) *
+      zoneFireMult;
     if (feverActive) {
       rateMult *= FEVER_FIRE_MULTIPLIER;
     }
@@ -979,11 +984,12 @@ export class Player {
     return this.upgrades.piercing;
   }
 
-  /** Multiplier applied to every source of player damage (Power + Realm Mastery). */
-  public getDamageMultiplier(): number {
+  /** Multiplier applied to every source of player damage (Power + Realm Mastery + Zone). */
+  public getDamageMultiplier(zoneDamageMult = 1): number {
     return (
       (1 + this.upgrades.power * POWER_DAMAGE_PER_LEVEL) *
-      (1 + this.realmMasteryStacks * MASTERY_DAMAGE_PER_STACK)
+      (1 + this.realmMasteryStacks * MASTERY_DAMAGE_PER_STACK) *
+      zoneDamageMult
     );
   }
 
@@ -995,10 +1001,12 @@ export class Player {
   }
 
   /** Scales a base hit by the damage multiplier and rolls for a critical strike. */
-  public rollDamage(baseDamage: number): DamageRoll {
+  public rollDamage(baseDamage: number, zoneDamageMult = 1): DamageRoll {
     const crit = Math.random() < this.getCritChance();
     const damage =
-      baseDamage * this.getDamageMultiplier() * (crit ? CRIT_MULTIPLIER : 1);
+      baseDamage *
+      this.getDamageMultiplier(zoneDamageMult) *
+      (crit ? CRIT_MULTIPLIER : 1);
     return { damage, crit };
   }
 
@@ -1485,7 +1493,17 @@ export class Player {
     }
   }
 
-  public update(input: InputVector, dt: number): void {
+  public update(
+    input: InputVector,
+    dt: number,
+    env?: {
+      windX: number;
+      windZ: number;
+      speedMult: number;
+      frictionMult: number;
+      dashRechargeMult: number;
+    },
+  ): void {
     if (this.speedSurgeTimer > 0) {
       this.speedSurgeTimer = Math.max(0, this.speedSurgeTimer - dt);
     }
@@ -1503,7 +1521,10 @@ export class Player {
       this.position.x,
       this.position.z,
     );
-    const maxSpeed = this.getMoveSpeed() * zoneMult;
+    const envSpeed = env ? env.speedMult : 1;
+    const envFriction = env ? env.frictionMult : 1;
+    const envDashRecharge = env ? env.dashRechargeMult : 1;
+    const maxSpeed = this.getMoveSpeed() * zoneMult * envSpeed;
     const inputMag = Math.hypot(input.x, input.z);
     const locomotion = this.biomeConfig.locomotion;
 
@@ -1520,9 +1541,14 @@ export class Player {
       decel = 5.4;
       turnLerp = 8.8;
     }
+    accel *= envFriction;
+    decel *= envFriction;
 
     if (this.dashCooldownTimer > 0) {
-      this.dashCooldownTimer = Math.max(0, this.dashCooldownTimer - dt);
+      this.dashCooldownTimer = Math.max(
+        0,
+        this.dashCooldownTimer - dt * envDashRecharge,
+      );
     }
     if (this.dashIFrameTimer > 0) {
       this.dashIFrameTimer = Math.max(0, this.dashIFrameTimer - dt);
@@ -1540,8 +1566,8 @@ export class Player {
         this.spawnDashTrailPuff();
       }
     } else {
-      const desiredVx = input.x * maxSpeed;
-      const desiredVz = input.z * maxSpeed;
+      const desiredVx = input.x * maxSpeed + (env ? env.windX : 0);
+      const desiredVz = input.z * maxSpeed + (env ? env.windZ : 0);
       const accelRate = inputMag > 0.05 ? accel : decel;
       const velAlpha = 1 - Math.exp(-accelRate * dt);
       this.vx += (desiredVx - this.vx) * velAlpha;

@@ -1,3 +1,7 @@
+import {
+  ArenaEventManager,
+  type ArenaPlayerModifiers,
+} from '../entities/arenaEvents';
 import { SunstoneBeacon } from '../entities/beacon';
 import { EnemyManager, type EnemyEntity } from '../entities/enemies';
 import {
@@ -64,8 +68,24 @@ export class GameEngine {
   private readonly interactables: InteractableManager;
   private readonly beacon: SunstoneBeacon;
   private readonly portal: RealmPortal;
+  private readonly arenaEvents: ArenaEventManager;
   private readonly hud: HudController;
   private readonly showcase: CharacterShowcase;
+
+  private arenaEnv: ArenaPlayerModifiers = {
+    windX: 0,
+    windZ: 0,
+    speedMult: 1,
+    frictionMult: 1,
+    fireRateMult: 1,
+    damageMult: 1,
+    dashRechargeMult: 1,
+    fogFactor: 1,
+    eventBanner: null,
+    eventUrgent: false,
+    zoneBadge: null,
+    zoneDanger: false,
+  };
 
   private currentBiome: BiomeConfig = DESERT_BIOME;
   private biomeStageIndex = 0;
@@ -124,6 +144,7 @@ export class GameEngine {
     this.interactables = new InteractableManager(this.arena.scene);
     this.beacon = new SunstoneBeacon(this.arena.scene);
     this.portal = new RealmPortal(this.arena.scene);
+    this.arenaEvents = new ArenaEventManager(this.arena.scene);
     this.showcase = new CharacterShowcase();
     this.bestScore = this.loadBestScore();
     this.clearedBiomes = loadClearedBiomes();
@@ -174,6 +195,7 @@ export class GameEngine {
     this.input.dispose();
     this.hud.dispose();
     this.showcase.dispose();
+    this.arenaEvents.dispose();
     this.portal.dispose();
     this.player.dispose();
     this.arena.dispose();
@@ -197,6 +219,21 @@ export class GameEngine {
     this.currentBiome = config;
     setActiveArenaLayout(config.layout);
     this.arena.loadBiome(config);
+    this.arenaEvents.setBiome(config);
+    this.arenaEnv = {
+      windX: 0,
+      windZ: 0,
+      speedMult: 1,
+      frictionMult: 1,
+      fireRateMult: 1,
+      damageMult: 1,
+      dashRechargeMult: 1,
+      fogFactor: 1,
+      eventBanner: null,
+      eventUrgent: false,
+      zoneBadge: null,
+      zoneDanger: false,
+    };
     this.beacon.setBiomeTheme(config.atmosphere.beaconColor);
     this.interactables.setBiome(config);
     this.enemies.setBiome(config.id, this.biomeStageIndex);
@@ -486,7 +523,7 @@ export class GameEngine {
     return ELITE_AFFIX_IDS[Math.floor(Math.random() * ELITE_AFFIX_IDS.length)];
   }
 
-  /** Applies the player's damage multiplier (Power + Realm Mastery) to any hit. */
+  /** Applies the player's damage multiplier (Power + Realm Mastery + Zone) to any hit. */
   private damageEnemyScaled(
     enemy: EnemyEntity,
     baseDamage: number,
@@ -495,7 +532,7 @@ export class GameEngine {
   ): boolean {
     return this.enemies.damageEnemy(
       enemy,
-      baseDamage * this.player.getDamageMultiplier(),
+      baseDamage * this.player.getDamageMultiplier(this.arenaEnv.damageMult),
       knockbackX,
       knockbackZ,
     );
@@ -614,12 +651,79 @@ export class GameEngine {
       }
     }
 
+    // Sprint 2: Dynamic per-biome wave events, tactical hazard zones & Waves 8-10 shrink
+    this.arenaEnv = this.arenaEvents.update(
+      dt,
+      this.wave,
+      this.portal.active,
+      this.player.position.x,
+      this.player.position.z,
+      this.player.radius,
+      this.player.isDashInvulnerable(),
+      this.enemies.enemies,
+      {
+        onEventTelegraph: (toast) => {
+          this.hud.showWaveToast(toast, true);
+          this.audio.playArenaEventWarning();
+        },
+        onEventStart: () => {
+          this.arena.addShake(0.2);
+        },
+        onShrinkStart: (toast) => {
+          this.hud.showWaveToast(toast, true);
+          this.audio.playArenaEventWarning();
+          this.arena.addShake(0.26);
+        },
+        onPlayerHazardHit: (dx, dz, label) => {
+          this.spawnWorldPopup(
+            this.player.position.x,
+            1.8,
+            this.player.position.z,
+            label,
+            'crit',
+          );
+          this.applyPlayerDamage(dx, dz);
+        },
+        onEnemyHazardHit: (enemy, damage, kbX, kbZ, ringColor) => {
+          const ex = enemy.x;
+          const ez = enemy.z;
+          const kind = enemy.kind;
+          const score = enemy.score;
+          const xp = enemy.xp;
+          const isRealmBoss = enemy.isRealmBoss;
+          this.enemies.spawnImpactRing(ex, ez, ringColor, enemy.radius * 1.5);
+          const killed = this.damageEnemyScaled(enemy, damage, kbX, kbZ);
+          if (killed) {
+            this.handleEnemyKilled(ex, ez, kind, score, xp, isRealmBoss);
+          }
+        },
+        onApplyVenom: (enemy, duration) => {
+          this.enemies.applyVenom(enemy, duration);
+        },
+        onApplyChill: (enemy, duration) => {
+          this.enemies.applyChill(enemy, duration);
+        },
+        onSpawnLavaPool: (x, z, radius, duration) => {
+          this.projectiles.spawnLavaPool(x, z, radius, duration);
+        },
+        onImpactEffect: (x, z, color, radius, shake) => {
+          this.enemies.spawnImpactRing(x, z, color, radius);
+          this.arena.addShake(shake);
+          this.audio.playMeteorImpact();
+        },
+      },
+    );
+    this.arena.setFogVisibilityFactor(this.arenaEnv.fogFactor);
+    if (this.phase !== 'playing') {
+      return;
+    }
+
     const moveInput = this.input.getVector();
     if (this.input.consumeDash() && this.player.tryDash(moveInput)) {
       this.audio.playDash();
       this.arena.addShake(0.08);
     }
-    this.player.update(moveInput, dt);
+    this.player.update(moveInput, dt, this.arenaEnv);
 
     // 3D Wave 10 Realm Transition Portal check
     if (this.portal.active) {
@@ -645,11 +749,12 @@ export class GameEngine {
       }
     }
 
-    // Realm Beacon update & full-charge shockwave
+    // Realm Beacon update & full-charge shockwave (stays inside shrinking ring)
     const beaconResult = this.beacon.update(
       this.player.position.x,
       this.player.position.z,
       dt,
+      this.arenaEvents.getSafeRadius(),
     );
     this.playerInBeacon = beaconResult.playerInside;
     if (beaconResult.justCharged) {
@@ -923,6 +1028,7 @@ export class GameEngine {
       this.fireTimer = this.player.getFireInterval(
         this.playerInBeacon,
         this.feverActive,
+        this.arenaEnv.fireRateMult,
       );
     }
 
@@ -934,6 +1040,8 @@ export class GameEngine {
       dt,
       this.arena.camera.quaternion,
       {
+        getEnvModifier: (ex, ez) =>
+          this.arenaEvents.getEnemyEnvModifier(ex, ez),
         onAcolyteFire: () => this.audio.playSniperFire(),
         onEliteMaterialize: (ex, ez, affix) => {
           this.spawnWorldPopup(ex, 2.4, ez, `${ELITE_AFFIXES[affix].label} ELITE`, 'crit');
@@ -1331,7 +1439,10 @@ export class GameEngine {
           }
 
           const speed = Math.hypot(p.vx, p.vz) || 1;
-          const roll = this.player.rollDamage(p.damage);
+          const roll = this.player.rollDamage(
+            p.damage,
+            this.arenaEnv.damageMult,
+          );
           const kb = (p.splashRadius > 0 ? 4.4 : 3.2) * (roll.crit ? 1.5 : 1);
           const killed = this.enemies.damageEnemy(
             e,
@@ -1794,6 +1905,12 @@ export class GameEngine {
       dashReady: dash.ready,
       dashCharge: dash.charge,
       healingZoneCharge: this.healingZoneCharge,
+      arenaEventBanner:
+        this.phase === 'playing' ? this.arenaEnv.eventBanner : null,
+      arenaEventUrgent: this.arenaEnv.eventUrgent,
+      arenaZoneBadge:
+        this.phase === 'playing' ? this.arenaEnv.zoneBadge : null,
+      arenaZoneDanger: this.arenaEnv.zoneDanger,
       clearedBiomes: this.clearedBiomes,
     });
   }

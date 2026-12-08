@@ -275,6 +275,41 @@ export class SoundEngine {
     });
   }
 
+  /** Deep sweeping horn + wind swell when a biome wave event telegraphs. */
+  public playArenaEventWarning(): void {
+    this.tone({
+      type: 'triangle',
+      freqStart: 165,
+      freqMid: 220,
+      freqEnd: 145,
+      duration: 0.45,
+      gain: 0.16,
+    });
+    this.noise({
+      filterFreq: 750,
+      q: 0.85,
+      duration: 0.42,
+      gain: 0.11,
+    });
+  }
+
+  /** Heavy crater thud for volcanic meteors and avalanche impacts. */
+  public playMeteorImpact(): void {
+    this.tone({
+      type: 'sawtooth',
+      freqStart: 130,
+      freqEnd: 42,
+      duration: 0.3,
+      gain: 0.2,
+    });
+    this.noise({
+      filterFreq: 480,
+      q: 0.9,
+      duration: 0.26,
+      gain: 0.18,
+    });
+  }
+
   public playKill(heavy = false): void {
     this.tone({
       type: 'triangle',
