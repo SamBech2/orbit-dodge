@@ -85,6 +85,8 @@ export class HudController {
   private readonly healZoneBanner: HTMLElement;
   private readonly healZoneLabel: HTMLElement;
   private readonly healZoneFill: HTMLElement;
+  private readonly arenaEventBanner: HTMLElement;
+  private readonly arenaZonePill: HTMLElement;
   private readonly gateWarningArrow: HTMLElement;
   private readonly activeUpgradesStrip: HTMLElement;
   private readonly waveToast: HTMLElement;
@@ -167,6 +169,8 @@ export class HudController {
     this.healZoneBanner = this.requireEl('heal-zone-banner');
     this.healZoneLabel = this.requireEl('heal-zone-label');
     this.healZoneFill = this.requireEl('heal-zone-fill');
+    this.arenaEventBanner = this.requireEl('arena-event-banner');
+    this.arenaZonePill = this.requireEl('arena-zone-pill');
     this.gateWarningArrow = this.requireEl('gate-warning-arrow');
     this.activeUpgradesStrip = this.requireEl('active-upgrades');
     this.waveToast = this.requireEl('wave-toast');
@@ -557,6 +561,26 @@ export class HudController {
       this.healZoneFill.style.width = `${(healRatio * 100).toFixed(1)}%`;
     } else {
       this.healZoneBanner.classList.add('hidden');
+    }
+
+    // Sprint 2: Active biome wave event banner
+    if (isPlaying && snapshot.arenaEventBanner) {
+      this.arenaEventBanner.classList.remove('hidden');
+      this.arenaEventBanner.classList.toggle('urgent', snapshot.arenaEventUrgent);
+      this.arenaEventBanner.textContent = snapshot.arenaEventBanner;
+    } else {
+      this.arenaEventBanner.classList.add('hidden');
+      this.arenaEventBanner.classList.remove('urgent');
+    }
+
+    // Sprint 2: Tactical hazard zone buff / danger warning pill
+    if (isPlaying && snapshot.arenaZoneBadge) {
+      this.arenaZonePill.classList.remove('hidden');
+      this.arenaZonePill.classList.toggle('danger', snapshot.arenaZoneDanger);
+      this.arenaZonePill.textContent = snapshot.arenaZoneBadge;
+    } else {
+      this.arenaZonePill.classList.add('hidden');
+      this.arenaZonePill.classList.remove('danger');
     }
 
     this.updateEdgeArrow(

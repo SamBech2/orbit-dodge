@@ -164,6 +164,34 @@ export function createEmptyUpgradeLevels(): UpgradeLevels {
   };
 }
 
+// --- Sprint 2: Living Arenas tuning -------------------------------------
+/** Dynamic wave events begin at Wave 3 and recur periodically. */
+export const ARENA_EVENT_MIN_WAVE = 3;
+export const ARENA_EVENT_INITIAL_DELAY = 5.5;
+export const ARENA_EVENT_BASE_COOLDOWN = 19.0;
+export const ARENA_EVENT_MIN_COOLDOWN = 13.5;
+export const ARENA_EVENT_TELEGRAPH_DURATION = 2.2;
+
+/** Encroaching outer hazard ring (Waves 8–10). */
+export const ARENA_SHRINK_START_WAVE = 8;
+export const ARENA_SHRINK_RADII: Record<number, number> = {
+  8: 41.5,
+  9: 36.5,
+  10: 32.5,
+};
+export const ARENA_SHRINK_SPEED = 1.65;
+export const ARENA_OUTSIDE_DAMAGE_INTERVAL = 1.4;
+
+/** Volcanic Forge Vent overheat threshold (seconds inside before burn). */
+export const VOLCANIC_VENT_OVERHEAT_SECONDS = 1.85;
+export const VOLCANIC_VENT_DAMAGE_MULT = 1.35;
+
+/** Desert Oasis & Waterworld Coral tactical bonuses. */
+export const OASIS_FIRE_RATE_MULT = 1.15;
+export const CORAL_FIRE_RATE_MULT = 1.2;
+export const ALPINE_SPRING_SPEED_MULT = 1.22;
+export const ALPINE_SPRING_DASH_RECHARGE_MULT = 1.4;
+
 // 4 grand broken sandstone archways encircling the central sun-dial plaza
 const ARCH_DIST = 18.5;
 const ARCH_SPAN = 6.2;

@@ -31,6 +31,8 @@ export class ArenaScene {
 
   private readonly bgColor = new THREE.Color(PALETTE.fogWarm);
   private readonly fog: THREE.Fog;
+  private baseFogNear = 68;
+  private baseFogFar = 195;
   private readonly glowTex: THREE.CanvasTexture;
 
   private readonly persistentDisposables: DisposableResource[] = [];
@@ -109,6 +111,8 @@ export class ArenaScene {
     const atm = config.atmosphere;
     this.bgColor.setHex(atm.fogColor);
     this.fog.color.setHex(atm.fogColor);
+    this.baseFogNear = atm.fogNear;
+    this.baseFogFar = atm.fogFar;
     this.fog.near = atm.fogNear;
     this.fog.far = atm.fogFar;
 
@@ -156,6 +160,13 @@ export class ArenaScene {
     };
 
     buildBiomeWorld(config, ctx);
+  }
+
+  /** Smoothly scales fog distance (e.g. <1 during Desert Sandstorms or Tundra Blizzards). */
+  public setFogVisibilityFactor(factor: number): void {
+    const clamped = Math.max(0.45, Math.min(1, factor));
+    this.fog.near = this.baseFogNear * clamped;
+    this.fog.far = this.baseFogFar * clamped;
   }
 
   public addShake(intensity: number): void {

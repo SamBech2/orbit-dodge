@@ -1638,3 +1638,57 @@ body,
   font-size: 0.74rem;
   color: var(--sand-muted);
 }
+
+/* ------------------------------------------------------------------ */
+/* Sprint 2 — Living Arenas: wave event banner & tactical zone pill    */
+/* ------------------------------------------------------------------ */
+.arena-event-banner,
+.arena-zone-pill {
+  margin-top: 8px;
+  padding: 6px 15px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(10, 6, 12, 0.36);
+}
+
+.arena-event-banner {
+  color: var(--ivory);
+  background: rgba(36, 26, 35, 0.82);
+  border: 1.5px solid var(--biome-accent, var(--gold-bright));
+}
+
+.arena-event-banner.urgent {
+  color: #fff4e8;
+  background: rgba(112, 34, 28, 0.88);
+  border-color: #ff8c52;
+  animation: arena-pulse 0.9s ease-in-out infinite alternate;
+}
+
+.arena-zone-pill {
+  color: #dcfff2;
+  background: rgba(24, 52, 48, 0.84);
+  border: 1.5px solid rgba(94, 199, 168, 0.65);
+}
+
+.arena-zone-pill.danger {
+  color: #ffe9e6;
+  background: rgba(145, 32, 34, 0.92);
+  border-color: #ff6b63;
+  animation: arena-pulse 0.65s ease-in-out infinite alternate;
+}
+
+@keyframes arena-pulse {
+  from {
+    transform: scale(1);
+    box-shadow: 0 0 10px rgba(255, 108, 72, 0.32);
+  }
+  to {
+    transform: scale(1.03);
+    box-shadow: 0 0 22px rgba(255, 108, 72, 0.65);
+  }
+}

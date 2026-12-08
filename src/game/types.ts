@@ -207,5 +207,9 @@ export interface HudSnapshot {
   dashReady: boolean;
   dashCharge: number;
   healingZoneCharge: number;
+  arenaEventBanner: string | null;
+  arenaEventUrgent: boolean;
+  arenaZoneBadge: string | null;
+  arenaZoneDanger: boolean;
   clearedBiomes: BiomeId[];
 }
