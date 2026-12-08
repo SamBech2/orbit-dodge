@@ -155,3 +155,13 @@ Catalogs and carryover logic live in `src/game/relics.ts`, wired across `src/ent
 3. **B5 — 10 Run-Wide Passive Relics (kept across all 6 realms):**
    - Drafted (pick 1 of 3 unowned) from **Wave 5 Relic Chests** and **every 3rd Elite kill** (plus 1 bonus upgrade pick right after):
    - *Cinder Greaves*, *Glass Sunstone*, *Twin Quiver*, *Vampiric Scarab*, *Chrono Compass*, *Beacon Heart*, *Executioner's Seal*, *Storm Magnet*, *Aegis Crest*, and *Volatile Sigil*.
+
+## v15 Playtest Polish (`feat/v15-playtest-polish`)
+
+1. **Return to Main Menu:** Added a **Return to Main Menu** button to the Pause, Game Over, and Victory screens (`index.html`, `src/ui/hud.ts`, `src/game/engine.ts`) that saves high score, cleanly resets entities, and returns to the start screen with a freshly rolled biome backdrop.
+2. **Randomized Starting Biome & Shuffled 6-Realm Progression (`src/game/biomes/index.ts`, `src/game/engine.ts`, `src/ui/hud.ts`):**
+   - Defaults to **Random Realm Rotation** (`createShuffledBiomeOrder`), booting onto a random realm and shuffling all 6 realms each run (avoiding back-to-back identical starts on restarts).
+   - Optionally clicking any specific biome card on the start screen begins in that realm while still randomly shuffling the remaining 5 realms. Both the Wave 10 Portal and Realm Cleared preview track the shuffled sequence.
+3. **High-Contrast Luminous XP Crystals & Auto-Merging Mega Shards (`src/entities/pickups.ts`):**
+   - Enlarged XP crystals (`0.42` elongated diamonds) in bloom-ready neon magenta-violet (`emissiveIntensity: 1.38`) and hot solar gold (`1.55`) — standing out cleanly against all 6 biome floor palettes — paired with additive glow sprites and pulsing ground halo rings.
+   - Clusters of 3+ nearby uncollected shards automatically consolidate into larger, brighter **Mega Shards** (summing exact XP/score, with an orbiting golden ring and `MEGA XP +XX!` callout on pickup).

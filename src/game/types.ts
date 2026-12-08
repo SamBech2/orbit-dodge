@@ -230,6 +230,8 @@ export interface HudSnapshot {
   biomeAccent: string;
   biomeIndex: number;
   totalBiomes: number;
+  nextBiomeId: BiomeId | null;
+  randomBiomeOrder: boolean;
   wave10BossActive: boolean;
   realmPortalOpen: boolean;
   portalScreenPos: ScreenPoint | null;

@@ -65,6 +65,30 @@ export function getNextBiome(id: BiomeId): BiomeConfig | null {
   return ACTIVE_BIOMES[index + 1];
 }
 
+/**
+ * Returns a freshly shuffled 6-realm run order. If `firstBiomeId` is provided,
+ * places that biome first and randomly shuffles the remaining 5 realms.
+ */
+export function createShuffledBiomeOrder(
+  firstBiomeId?: BiomeId | null,
+): BiomeConfig[] {
+  const pool = firstBiomeId
+    ? ACTIVE_BIOMES.filter((b) => b.id !== firstBiomeId)
+    : [...ACTIVE_BIOMES];
+
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+
+  if (firstBiomeId) {
+    return [getBiomeConfig(firstBiomeId), ...pool];
+  }
+  return pool;
+}
+
 export function loadClearedBiomes(): BiomeId[] {
   try {
     const raw = window.localStorage.getItem(CLEARED_BIOMES_STORAGE_KEY);

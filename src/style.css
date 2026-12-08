@@ -1744,3 +1744,15 @@ body,
   color: #201218;
   border-color: #fff2cc;
 }
+
+/* ------------------------------------------------------------------ */
+/* v15 Playtest Polish: Random Realm card & vibrant XP popup           */
+/* ------------------------------------------------------------------ */
+.random-biome-card {
+  grid-column: 1 / -1;
+}
+
+.float-popup.xp {
+  color: #f49eff;
+  text-shadow: 0 0 10px rgba(217, 70, 239, 0.72), 0 2px 8px rgba(24, 15, 22, 0.92);
+}
