@@ -165,3 +165,6 @@ Catalogs and carryover logic live in `src/game/relics.ts`, wired across `src/ent
 3. **High-Contrast Luminous XP Crystals & Auto-Merging Mega Shards (`src/entities/pickups.ts`):**
    - Enlarged XP crystals (`0.42` elongated diamonds) in bloom-ready neon magenta-violet (`emissiveIntensity: 1.38`) and hot solar gold (`1.55`) — standing out cleanly against all 6 biome floor palettes — paired with additive glow sprites and pulsing ground halo rings.
    - Clusters of 3+ nearby uncollected shards automatically consolidate into larger, brighter **Mega Shards** (summing exact XP/score, with an orbiting golden ring and `MEGA XP +XX!` callout on pickup).
+4. **Relic Chest & Elite Pacing Balance:**
+   - Tightened Elite spawn rates (`5%` base + `0.8%`/wave + `1.5%`/realm, cap `14%`) and capped Elite bonus Relic Chests to **at most 1 per realm** (after `8` Elite kills in that realm), alongside the guaranteed Wave 5 Mini-Boss chest (max **2 Relic Chests per realm**, pacing our 10-Relic pool cleanly across a full 6-realm run).
+   - Opening a Relic Chest grants **1 clean Passive Relic draft** without forcing a back-to-back upgrade modal (falling back to 1 bonus upgrade if all 10 Relics are already owned).

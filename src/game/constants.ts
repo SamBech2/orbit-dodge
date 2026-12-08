@@ -120,11 +120,14 @@ export const BANISHES_PER_REALM = 1;
 
 /** Elite enemy affixes. */
 export const ELITE_MIN_WAVE = 4;
-export const ELITE_BASE_CHANCE = 0.07;
-export const ELITE_CHANCE_PER_WAVE = 0.012;
-export const ELITE_CHANCE_PER_REALM = 0.02;
-export const ELITE_MAX_CHANCE = 0.2;
+export const ELITE_BASE_CHANCE = 0.05;
+export const ELITE_CHANCE_PER_WAVE = 0.008;
+export const ELITE_CHANCE_PER_REALM = 0.015;
+export const ELITE_MAX_CHANCE = 0.14;
 export const ELITE_REWARD_MULTIPLIER = 2.5;
+/** Slaying this many elites in a realm drops at most 1 bonus Relic Chest. */
+export const ELITE_RELIC_KILLS_REQUIRED = 8;
+export const MAX_ELITE_RELIC_CHESTS_PER_REALM = 1;
 export const VOLATILE_BLAST_RADIUS = 3.8;
 export const VOLATILE_FUSE_SECONDS = 0.8;
 

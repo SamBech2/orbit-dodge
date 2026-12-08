@@ -34,7 +34,9 @@ import {
   ELITE_CHANCE_PER_WAVE,
   ELITE_MAX_CHANCE,
   ELITE_MIN_WAVE,
+  ELITE_RELIC_KILLS_REQUIRED,
   FEVER_COMBO_THRESHOLD,
+  MAX_ELITE_RELIC_CHESTS_PER_REALM,
   PALETTE,
   PLAYER_AUTO_AIM_RANGE,
   REROLLS_PER_REALM,
@@ -126,7 +128,8 @@ export class GameEngine {
   private unlockedBlazingChakrams = false;
   private unlockedBiomeApex = false;
   private totalRunKills = 0;
-  private elitesSlainCount = 0;
+  private elitesSlainInRealm = 0;
+  private eliteRelicChestsThisRealm = 0;
 
   // Level-up modal: per-realm Reroll / Banish charges and the visible hand
   private rerollsLeft = REROLLS_PER_REALM;
@@ -311,6 +314,8 @@ export class GameEngine {
     this.wave10BossDefeated = false;
     this.healingZoneCharge = 0;
     this.volcanicKillCounter = 0;
+    this.elitesSlainInRealm = 0;
+    this.eliteRelicChestsThisRealm = 0;
     this.wave = 1;
     this.elapsedSeconds = 0;
     this.comboCount = 0;
@@ -379,7 +384,8 @@ export class GameEngine {
 
     this.volcanicKillCounter = 0;
     this.totalRunKills = 0;
-    this.elitesSlainCount = 0;
+    this.elitesSlainInRealm = 0;
+    this.eliteRelicChestsThisRealm = 0;
     this.totalRunSeconds = 0;
     this.score = 0;
     this.level = 1;
@@ -476,8 +482,7 @@ export class GameEngine {
   private openRelicModal(): void {
     const options = rollRelicOptions(this.player.relics, 3);
     if (options.length === 0) {
-      // All 10 relics owned — fall back cleanly to a double upgrade pick
-      this.pendingUpgrades += 1;
+      // All 10 relics owned — fall back cleanly to a single bonus upgrade pick
       this.openUpgradeModal();
       return;
     }
@@ -690,7 +695,7 @@ export class GameEngine {
   private handleEliteKills(): void {
     const kills = this.enemies.drainEliteKills();
     for (const kill of kills) {
-      this.elitesSlainCount += 1;
+      this.elitesSlainInRealm += 1;
       const meta = ELITE_AFFIXES[kill.affix];
       this.spawnWorldPopup(kill.x, 2.0, kill.z, `${meta.label} ELITE SLAIN!`, 'gold');
       this.arena.addShake(0.2);
@@ -703,7 +708,11 @@ export class GameEngine {
           true,
         );
       }
-      if (this.elitesSlainCount % 3 === 0) {
+      if (
+        this.eliteRelicChestsThisRealm < MAX_ELITE_RELIC_CHESTS_PER_REALM &&
+        this.elitesSlainInRealm >= ELITE_RELIC_KILLS_REQUIRED
+      ) {
+        this.eliteRelicChestsThisRealm += 1;
         this.interactables.spawnRelicChest(kill.x, kill.z);
         this.hud.showWaveToast('ELITE RELIC CHEST DROPPED!', true);
       }
@@ -1339,11 +1348,10 @@ export class GameEngine {
         interactResult.relicPos.x,
         1.8,
         interactResult.relicPos.z,
-        'RELIC CHEST • RELIC + UPGRADE!',
+        'RELIC CHEST!',
         'gold',
       );
       this.hud.showWaveToast('RELIC CHEST — CHOOSE A RELIC!', true);
-      this.pendingUpgrades += 1;
       this.openRelicModal();
       return;
     }
