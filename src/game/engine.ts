@@ -47,12 +47,20 @@ import {
   type UpgradeMeta,
 } from './constants';
 import { InputController } from './input';
+import {
+  BIOME_APEX_EVOLUTIONS,
+  RELIC_MAP,
+  getBiomeUpgradesFor,
+  rollRelicOptions,
+  type BiomeUpgradeMeta,
+} from './relics';
 import { ArenaScene } from './scene';
 import type {
   BiomeId,
   EliteAffix,
   EnemyKind,
   GamePhase,
+  RelicId,
   UpgradeId,
   UpgradeOption,
 } from './types';
@@ -116,6 +124,9 @@ export class GameEngine {
   private pendingUpgrades = 0;
   private unlockedSolarRain = false;
   private unlockedBlazingChakrams = false;
+  private unlockedBiomeApex = false;
+  private totalRunKills = 0;
+  private elitesSlainCount = 0;
 
   // Level-up modal: per-realm Reroll / Banish charges and the visible hand
   private rerollsLeft = REROLLS_PER_REALM;
@@ -172,6 +183,7 @@ export class GameEngine {
         this.showcase.open(0, this.currentBiome.id);
       },
       onSelectUpgrade: (id) => this.applyUpgradeAndResume(id),
+      onSelectRelic: (id) => this.applyRelicAndResume(id),
       onRerollUpgrades: () => this.rerollUpgradeOptions(),
       onBanishUpgrade: (id) => this.banishUpgradeOption(id),
       onDash: () => this.input.requestDash(),
@@ -287,6 +299,7 @@ export class GameEngine {
     this.pendingUpgrades = 0;
     this.unlockedSolarRain = false;
     this.unlockedBlazingChakrams = false;
+    this.unlockedBiomeApex = false;
     this.resetUpgradeModalCharges();
 
     this.applyBiome(next, true);
@@ -295,7 +308,7 @@ export class GameEngine {
     this.lastTimestamp = performance.now();
     this.arena.snapCameraTo(0, 0);
     this.hud.showWaveToast(
-      `${next.name.toUpperCase()} • MASTERY +${this.biomeStageIndex * 10}%`,
+      `${next.name.toUpperCase()} • TOP 3 UPGRADES & RELICS CARRIED!`,
       false,
     );
     this.audio.playWave(false);
@@ -309,6 +322,8 @@ export class GameEngine {
     this.player.setBiome(this.currentBiome);
 
     this.volcanicKillCounter = 0;
+    this.totalRunKills = 0;
+    this.elitesSlainCount = 0;
     this.totalRunSeconds = 0;
     this.score = 0;
     this.level = 1;
@@ -317,6 +332,7 @@ export class GameEngine {
     this.pendingUpgrades = 0;
     this.unlockedSolarRain = false;
     this.unlockedBlazingChakrams = false;
+    this.unlockedBiomeApex = false;
     this.resetUpgradeModalCharges();
 
     this.phase = 'playing';
@@ -360,7 +376,7 @@ export class GameEngine {
       );
     }
 
-    // Check newly unlocked weapon evolutions!
+    // Check newly unlocked weapon & biome apex evolutions!
     if (!this.unlockedSolarRain && this.player.hasSolarRain()) {
       this.unlockedSolarRain = true;
       this.audio.playBeaconBurst();
@@ -380,9 +396,62 @@ export class GameEngine {
         `EVOLVED: ${this.currentBiome.kitSummary.evolutionB.name.toUpperCase()}!`,
         true,
       );
+    } else if (!this.unlockedBiomeApex && this.player.hasBiomeApex()) {
+      this.unlockedBiomeApex = true;
+      this.audio.playBeaconBurst();
+      this.arena.addShake(0.38);
+      const apex = BIOME_APEX_EVOLUTIONS[this.currentBiome.id];
+      this.hud.showWaveToast(`APEX EVOLUTION: ${apex.name.toUpperCase()}!`, true);
     }
 
     // If a Relic Chest queued another pick, present it immediately
+    if (this.pendingUpgrades > 0) {
+      this.pendingUpgrades -= 1;
+      this.openUpgradeModal();
+      return;
+    }
+
+    this.phase = 'playing';
+    this.input.setEnabled(true);
+    this.lastTimestamp = performance.now();
+    this.syncHud();
+  }
+
+  private openRelicModal(): void {
+    const options = rollRelicOptions(this.player.relics, 3);
+    if (options.length === 0) {
+      // All 10 relics owned — fall back cleanly to a double upgrade pick
+      this.pendingUpgrades += 1;
+      this.openUpgradeModal();
+      return;
+    }
+    this.audio.playLevelUp();
+    this.arena.addShake(0.24);
+    this.phase = 'levelup';
+    this.input.setEnabled(false);
+    this.hud.showRelicModal(
+      options,
+      this.player.upgrades,
+      this.player.getEvolutions(),
+      this.player.getRelics(),
+    );
+    this.syncHud();
+  }
+
+  private applyRelicAndResume(id: RelicId): void {
+    this.player.addRelic(id);
+    const meta = RELIC_MAP[id];
+    this.audio.playBeaconBurst();
+    this.arena.addShake(0.28);
+    this.hud.showWaveToast(`RELIC: ${meta.name.toUpperCase()}!`, true);
+    this.spawnWorldPopup(
+      this.player.position.x,
+      1.9,
+      this.player.position.z,
+      `${meta.icon} ${meta.name.toUpperCase()}`,
+      'gold',
+    );
+
     if (this.pendingUpgrades > 0) {
       this.pendingUpgrades -= 1;
       this.openUpgradeModal();
@@ -418,6 +487,7 @@ export class GameEngine {
       this.player.upgrades,
       this.player.getEvolutions(),
       { rerollsLeft: this.rerollsLeft, banishesLeft: this.banishesLeft },
+      this.player.getRelics(),
     );
   }
 
@@ -428,34 +498,39 @@ export class GameEngine {
     this.currentUpgradeOptions = [];
   }
 
-  /** Relative roll weight for a card: rarity base weight + per-level luck for rare/epic. */
-  private getUpgradeWeight(meta: UpgradeMeta): number {
+  private getActiveUpgradeCatalog(): Array<UpgradeMeta | BiomeUpgradeMeta> {
+    return [...UPGRADE_CATALOG, ...getBiomeUpgradesFor(this.currentBiome.id)];
+  }
+
+  /** Relative roll weight: rarity weight + per-level luck, with a gentle boost for biome cards. */
+  private getUpgradeWeight(meta: UpgradeMeta | BiomeUpgradeMeta): number {
     const base = UPGRADE_RARITY_WEIGHTS[meta.rarity];
-    if (meta.rarity === 'common') return base;
+    const biomeBoost = 'biomeTag' in meta ? 1.3 : 1;
+    if (meta.rarity === 'common') return base * biomeBoost;
     const luck = 1 + (this.level - 1) * UPGRADE_LUCK_PER_LEVEL;
-    return base * Math.min(2, luck);
+    return base * Math.min(2, luck) * biomeBoost;
   }
 
   /**
-   * Weighted sampling without replacement. Skips maxed and banished upgrades;
-   * `exclude` keeps rerolls from re-showing the same cards when possible.
+   * Weighted sampling without replacement. Includes both universal cards and
+   * the current biome's 2 signature upgrades; skips maxed and banished cards.
    */
   private rollUpgradeOptions(
     count: number,
     exclude: Set<UpgradeId>,
   ): UpgradeOption[] {
-    const available = UPGRADE_CATALOG.filter(
+    const catalog = this.getActiveUpgradeCatalog();
+    const available = catalog.filter(
       (meta) =>
         this.player.upgrades[meta.id] < meta.maxLevel &&
         !this.banishedUpgrades.has(meta.id),
     );
     let pool = available.filter((meta) => !exclude.has(meta.id));
     if (pool.length < count) {
-      // Not enough fresh cards: allow repeats of excluded cards before giving up
-      pool = available.length > 0 ? [...available] : [...UPGRADE_CATALOG];
+      pool = available.length > 0 ? [...available] : [...catalog];
     }
 
-    const picked: UpgradeMeta[] = [];
+    const picked: Array<UpgradeMeta | BiomeUpgradeMeta> = [];
     while (picked.length < count && pool.length > 0) {
       const total = pool.reduce((sum, m) => sum + this.getUpgradeWeight(m), 0);
       let r = Math.random() * total;
@@ -471,7 +546,7 @@ export class GameEngine {
     return picked.map((meta) => this.toUpgradeOption(meta));
   }
 
-  private toUpgradeOption(meta: UpgradeMeta): UpgradeOption {
+  private toUpgradeOption(meta: UpgradeMeta | BiomeUpgradeMeta): UpgradeOption {
     const override = this.currentBiome.upgradeOverrides[meta.id];
     return {
       id: meta.id,
@@ -482,6 +557,7 @@ export class GameEngine {
       rarity: meta.rarity,
       level: this.player.upgrades[meta.id],
       maxLevel: meta.maxLevel,
+      biomeTag: 'biomeTag' in meta ? meta.biomeTag : undefined,
     };
   }
 
@@ -523,7 +599,22 @@ export class GameEngine {
     return ELITE_AFFIX_IDS[Math.floor(Math.random() * ELITE_AFFIX_IDS.length)];
   }
 
-  /** Applies the player's damage multiplier (Power + Realm Mastery + Zone) to any hit. */
+  /** Computes enemy-conditional bonus damage (Permafrost Execution + Executioner's Seal). */
+  private getTargetDamageBonus(enemy: EnemyEntity): number {
+    let mult = 1;
+    if (enemy.chillTimer > 0 && this.player.upgrades.tundraFrostbite > 0) {
+      mult *= 1 + this.player.upgrades.tundraFrostbite * 0.25;
+    }
+    if (
+      this.player.hasRelic('executionerSeal') &&
+      enemy.hp / Math.max(1, enemy.maxHp) <= 0.35
+    ) {
+      mult *= 1.6;
+    }
+    return mult;
+  }
+
+  /** Applies the player's damage multiplier (Power + Mastery + Relics + Zone + Target). */
   private damageEnemyScaled(
     enemy: EnemyEntity,
     baseDamage: number,
@@ -532,7 +623,9 @@ export class GameEngine {
   ): boolean {
     return this.enemies.damageEnemy(
       enemy,
-      baseDamage * this.player.getDamageMultiplier(this.arenaEnv.damageMult),
+      baseDamage *
+        this.player.getDamageMultiplier(this.arenaEnv.damageMult) *
+        this.getTargetDamageBonus(enemy),
       knockbackX,
       knockbackZ,
     );
@@ -541,6 +634,7 @@ export class GameEngine {
   private handleEliteKills(): void {
     const kills = this.enemies.drainEliteKills();
     for (const kill of kills) {
+      this.elitesSlainCount += 1;
       const meta = ELITE_AFFIXES[kill.affix];
       this.spawnWorldPopup(kill.x, 2.0, kill.z, `${meta.label} ELITE SLAIN!`, 'gold');
       this.arena.addShake(0.2);
@@ -552,6 +646,10 @@ export class GameEngine {
           10,
           true,
         );
+      }
+      if (this.elitesSlainCount % 3 === 0) {
+        this.interactables.spawnRelicChest(kill.x, kill.z);
+        this.hud.showWaveToast('ELITE RELIC CHEST DROPPED!', true);
       }
     }
   }
@@ -719,11 +817,25 @@ export class GameEngine {
     }
 
     const moveInput = this.input.getVector();
+    const dashLaunchX = this.player.position.x;
+    const dashLaunchZ = this.player.position.z;
     if (this.input.consumeDash() && this.player.tryDash(moveInput)) {
       this.audio.playDash();
       this.arena.addShake(0.08);
+      this.triggerDashLaunchEffects(dashLaunchX, dashLaunchZ);
     }
     this.player.update(moveInput, dt, this.arenaEnv);
+
+    if (
+      this.player.consumeDashArrival() &&
+      this.player.hasRelic('cinderGreaves')
+    ) {
+      const px = this.player.position.x;
+      const pz = this.player.position.z;
+      this.enemies.spawnImpactRing(px, pz, 0xff7043, 4.4);
+      this.arena.addShake(0.18);
+      this.triggerRadialShockwave(px, pz, 4.4, 2.4);
+    }
 
     // 3D Wave 10 Realm Transition Portal check
     if (this.portal.active) {
@@ -755,6 +867,7 @@ export class GameEngine {
       this.player.position.z,
       dt,
       this.arenaEvents.getSafeRadius(),
+      this.player.hasRelic('beaconHeart') ? 1.6 : 1,
     );
     this.playerInBeacon = beaconResult.playerInside;
     if (beaconResult.justCharged) {
@@ -1020,6 +1133,9 @@ export class GameEngine {
           this.player.position.z,
           PLAYER_AUTO_AIM_RANGE,
         ),
+        bonusRicochets: this.player.upgrades.rainforestThorns,
+        bonusChainTargets: this.player.upgrades.alpineOverload,
+        bonusSplashScale: 1 + this.player.upgrades.waterworldBroadside * 0.2,
       });
       this.audio.playBiomeShoot(
         this.currentBiome.attackStyle,
@@ -1169,12 +1285,12 @@ export class GameEngine {
         interactResult.relicPos.x,
         1.8,
         interactResult.relicPos.z,
-        'RELIC CHEST • 2× UPGRADE!',
+        'RELIC CHEST • RELIC + UPGRADE!',
         'gold',
       );
-      this.hud.showWaveToast('RELIC CHEST • DOUBLE UPGRADE!', true);
+      this.hud.showWaveToast('RELIC CHEST — CHOOSE A RELIC!', true);
       this.pendingUpgrades += 1;
-      this.openUpgradeModal();
+      this.openRelicModal();
       return;
     }
 
@@ -1190,6 +1306,9 @@ export class GameEngine {
     if (collected.count > 0) {
       this.player.triggerPop(1.14);
       this.audio.playPickup(collected.hasGold);
+      if (collected.hasGold && this.player.hasRelic('stormMagnet')) {
+        this.player.triggerSpeedSurge(1.8);
+      }
       const scoreMultiplier =
         (this.playerInBeacon ? BEACON_SCORE_MULTIPLIER : 1) *
         this.getComboMultiplier();
@@ -1261,10 +1380,72 @@ export class GameEngine {
     );
   }
 
+  private triggerDashLaunchEffects(startX: number, startZ: number): void {
+    const apexMult = this.player.hasBiomeApex() ? 1.25 : 1;
+
+    // Desert — Mirage Afterimage: solar shockwave at dash departure point
+    if (this.player.upgrades.desertMirage > 0) {
+      const lv = this.player.upgrades.desertMirage;
+      const radius = 4.5 + lv * 0.7;
+      const dmg = (2.2 + lv * 0.9) * apexMult;
+      this.enemies.spawnImpactRing(startX, startZ, 0xf5ca73, radius);
+      this.triggerRadialShockwave(startX, startZ, radius, dmg);
+    }
+
+    // Alpine — Tailwind Surge: cyclone push + erase enemy shots around launch
+    if (this.player.upgrades.alpineGale > 0) {
+      const lv = this.player.upgrades.alpineGale;
+      const radius = 5.5 + lv * 0.8;
+      const rSq = radius * radius;
+      this.enemies.spawnImpactRing(startX, startZ, 0x99dcff, radius);
+      for (let i = this.enemies.enemyProjectiles.length - 1; i >= 0; i--) {
+        const ep = this.enemies.enemyProjectiles[i];
+        const dx = ep.x - startX;
+        const dz = ep.z - startZ;
+        if (dx * dx + dz * dz <= rSq) {
+          this.enemies.removeEnemyProjectileAt(i);
+        }
+      }
+      for (const e of this.enemies.enemies) {
+        const dx = e.x - startX;
+        const dz = e.z - startZ;
+        const dSq = dx * dx + dz * dz;
+        if (dSq <= rSq && dSq > 0.001) {
+          const d = Math.sqrt(dSq);
+          const push = (10 + lv * 2) * apexMult;
+          e.vx += (dx / d) * push;
+          e.vz += (dz / d) * push;
+        }
+      }
+    }
+
+    // Volcanic — Blazing Stride: scorches ground with burning lava pools along dash path
+    if (this.player.upgrades.volcanicTrail > 0) {
+      const lv = this.player.upgrades.volcanicTrail;
+      const dir = this.player.getDashDirection();
+      const count = 2 + lv;
+      for (let i = 0; i < count; i++) {
+        const step = i * 1.45;
+        this.projectiles.spawnLavaPool(
+          startX + dir.x * step,
+          startZ + dir.z * step,
+          2.2 * (apexMult > 1 ? 1.15 : 1),
+          3.0,
+        );
+      }
+    }
+
+    // Waterworld — Riptide Wake: drops a live Whirlpool Mine behind the hull
+    if (this.player.upgrades.waterworldTide > 0) {
+      this.player.dropBonusWhirlpoolMine();
+    }
+  }
+
   private triggerBeaconShockwave(): void {
     this.audio.playBeaconBurst();
     this.arena.addShake(0.45);
-    this.triggerRadialShockwave(this.beacon.x, this.beacon.z, 11.5, 4);
+    const dmg = this.player.hasRelic('beaconHeart') ? 8 : 4;
+    this.triggerRadialShockwave(this.beacon.x, this.beacon.z, 11.5, dmg);
 
     const healed = this.player.heal(1);
     this.score += 150;
@@ -1434,6 +1615,9 @@ export class GameEngine {
           const enemyXp = e.xp;
           const isRealmBoss = e.isRealmBoss;
 
+          const wasChilled = e.chillTimer > 0;
+          const wasVenomed = e.venomTimer > 0;
+
           if (p.appliesChill) {
             this.enemies.applyChill(e, 2.8);
           }
@@ -1443,15 +1627,30 @@ export class GameEngine {
             p.damage,
             this.arenaEnv.damageMult,
           );
+          const finalDamage = roll.damage * this.getTargetDamageBonus(e);
           const kb = (p.splashRadius > 0 ? 4.4 : 3.2) * (roll.crit ? 1.5 : 1);
           const killed = this.enemies.damageEnemy(
             e,
-            roll.damage,
+            finalDamage,
             (p.vx / speed) * kb,
             (p.vz / speed) * kb,
           );
           if (roll.crit) {
             this.spawnWorldPopup(enemyX, 1.6, enemyZ, 'CRIT!', 'crit');
+            // Desert — Solar Flare: crits detonate a golden AoE splash
+            if (this.player.upgrades.desertSunburn > 0) {
+              const lv = this.player.upgrades.desertSunburn;
+              const flareR = 3.4 + lv * 0.5;
+              const flareDmg = Math.max(1, p.damage * (0.55 + lv * 0.15));
+              this.applyCannonSplash(
+                enemyX,
+                enemyZ,
+                flareR,
+                flareDmg,
+                enemyId,
+                0xff9c42,
+              );
+            }
           }
 
           if (killed) {
@@ -1463,9 +1662,45 @@ export class GameEngine {
               enemyXp,
               isRealmBoss,
             );
-            if (p.shatterOnKill) {
-              this.projectiles.fireFrostSplinters(enemyX, enemyZ, 3);
-              this.enemies.spawnImpactRing(enemyX, enemyZ, 0x7eeeff, 2.8);
+            // Tundra — Glacial Shatter (from evolution OR tundraShatter card on chilled kills)
+            const shatterLv = this.player.upgrades.tundraShatter;
+            if (p.shatterOnKill || (wasChilled && shatterLv > 0)) {
+              const splinterCount =
+                (p.shatterOnKill ? 3 : 0) + (shatterLv > 0 ? 2 + shatterLv : 0);
+              this.projectiles.fireFrostSplinters(
+                enemyX,
+                enemyZ,
+                Math.min(7, Math.max(3, splinterCount)),
+              );
+              this.enemies.spawnImpactRing(enemyX, enemyZ, 0x7eeeff, 3.0);
+            }
+            // Rainforest — Spore Contagion: venomed kills burst & spread venom
+            if (wasVenomed && this.player.upgrades.rainforestContagion > 0) {
+              const lv = this.player.upgrades.rainforestContagion;
+              const r = 4.4 + lv * 0.5;
+              this.enemies.venomEnemiesInRadius(enemyX, enemyZ, r, 3.4);
+              this.applyCannonSplash(
+                enemyX,
+                enemyZ,
+                r,
+                1.2 * lv,
+                enemyId,
+                0x52f28e,
+              );
+            }
+            // Volcanic — Pyroclastic Core: chance for explosive magma blast on kill
+            if (this.player.upgrades.volcanicEruption > 0) {
+              const lv = this.player.upgrades.volcanicEruption;
+              if (Math.random() < 0.3 + lv * 0.15) {
+                this.applyCannonSplash(
+                  enemyX,
+                  enemyZ,
+                  4.0,
+                  2.0,
+                  enemyId,
+                  0xff472e,
+                );
+              }
             }
           } else {
             if (p.appliesVenom) {
@@ -1504,6 +1739,7 @@ export class GameEngine {
               p.hitEnemyIds,
               p.chainLightningCount,
             );
+            const arcDmg = 1 + this.player.upgrades.alpineOverload * 0.35;
             let prevX = enemyX;
             let prevZ = enemyZ;
             for (const chainTarget of chainTargets) {
@@ -1522,7 +1758,7 @@ export class GameEngine {
               const cDist = Math.hypot(cdx, cdz) || 1;
               const chainKilled = this.damageEnemyScaled(
                 chainTarget,
-                1,
+                arcDmg,
                 (cdx / cDist) * 2.4,
                 (cdz / cDist) * 2.4,
               );
@@ -1733,6 +1969,33 @@ export class GameEngine {
     xp: number,
     isRealmBoss = false,
   ): void {
+    this.totalRunKills += 1;
+
+    // Relic — Vampiric Scarab: restore +1 HP every 25 kills
+    if (
+      this.player.hasRelic('vampiricScarab') &&
+      this.totalRunKills % 25 === 0
+    ) {
+      if (this.player.heal(1)) {
+        this.spawnWorldPopup(
+          this.player.position.x,
+          1.8,
+          this.player.position.z,
+          '🪲 SCARAB +1 HP',
+          'heal',
+        );
+      }
+    }
+
+    // Relic — Volatile Sigil: mini shockwave every 5th kill
+    if (
+      this.player.hasRelic('volatileSigil') &&
+      this.totalRunKills % 5 === 0
+    ) {
+      this.enemies.spawnImpactRing(x, z, 0xfb7185, 4.5);
+      this.applyCannonSplash(x, z, 4.5, 1.8, -1, 0xfb7185);
+    }
+
     // Ramp kill-streak combo & ignite Sunstone Fever at 12+ streak
     this.comboCount += 1;
     this.comboTimer = COMBO_DECAY_SECONDS;
@@ -1888,6 +2151,7 @@ export class GameEngine {
       evolutions: this.player.getEvolutions(),
       muted: this.audio.isMuted(),
       upgrades: this.player.upgrades,
+      relics: this.player.getRelics(),
       biomeId: this.currentBiome.id,
       biomeName: this.currentBiome.name,
       biomeAccent: this.currentBiome.accentHex,

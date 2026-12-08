@@ -64,6 +64,9 @@ export interface FireBiomeVolleyOptions {
   pierceCount: number;
   evolved: boolean;
   nearbyEnemies?: Array<{ x: number; z: number }>;
+  bonusRicochets?: number;
+  bonusChainTargets?: number;
+  bonusSplashScale?: number;
 }
 
 const LIGHTNING_ARC_DURATION = 0.18;
@@ -561,6 +564,7 @@ export class ProjectileManager {
           opts.count,
           opts.pierceCount,
           opts.evolved,
+          opts.bonusRicochets ?? 0,
         );
         return;
       case 'chainLightning':
@@ -572,6 +576,7 @@ export class ProjectileManager {
           opts.count,
           opts.pierceCount,
           opts.evolved,
+          opts.bonusChainTargets ?? 0,
         );
         return;
       case 'magmaSplash':
@@ -595,6 +600,7 @@ export class ProjectileManager {
           opts.count,
           opts.pierceCount,
           opts.evolved,
+          opts.bonusSplashScale ?? 1,
         );
         return;
       case 'sunArrows':
@@ -848,6 +854,7 @@ export class ProjectileManager {
     count: number,
     pierceCount: number,
     evolved: boolean,
+    splashScale = 1,
   ): void {
     // Ship basis vectors in world XZ plane (+Z forward rotated by facingAngle)
     const fwdX = Math.sin(facingAngle);
@@ -887,6 +894,7 @@ export class ProjectileManager {
           Math.sin(shotAngle) * broadsideSpeed,
           pierceCount,
           evolved,
+          splashScale,
         );
       }
     }
@@ -914,6 +922,7 @@ export class ProjectileManager {
       Math.sin(chaserAngle) * chaserSpeed,
       pierceCount,
       evolved,
+      splashScale,
     );
   }
 
@@ -924,6 +933,7 @@ export class ProjectileManager {
     vz: number,
     pierceCount: number,
     evolved: boolean,
+    splashScale = 1,
   ): void {
     const group = new THREE.Group();
     const scale = evolved ? 1.18 : 1.0;
@@ -977,7 +987,7 @@ export class ProjectileManager {
       pierceLeft: pierceCount,
       hitEnemyIds: new Set<number>(),
       style: 'shipBroadsides',
-      splashRadius: evolved ? 3.2 : 2.5,
+      splashRadius: (evolved ? 3.2 : 2.5) * splashScale,
       appliesChill: false,
       shatterOnKill: false,
       ricochetLeft: 0,
@@ -999,12 +1009,13 @@ export class ProjectileManager {
     count: number,
     pierceCount: number,
     evolved: boolean,
+    bonusRicochets = 0,
   ): void {
     const baseAngle = Math.atan2(targetZ - originZ, targetX - originX);
     const totalCount = evolved ? count + 2 : count;
     const spreadStep = evolved ? 0.21 : 0.145;
     const speed = evolved ? 25 : 22;
-    const ricochetLeft = (evolved ? 4 : 2) + pierceCount;
+    const ricochetLeft = (evolved ? 4 : 2) + pierceCount + bonusRicochets;
 
     for (let i = 0; i < totalCount; i++) {
       const offset = (i - (totalCount - 1) / 2) * spreadStep;
@@ -1113,13 +1124,14 @@ export class ProjectileManager {
     count: number,
     pierceCount: number,
     evolved: boolean,
+    bonusChainTargets = 0,
   ): void {
     const baseAngle = Math.atan2(targetZ - originZ, targetX - originX);
     const totalCount = evolved ? count + 1 : count;
     const spreadStep = evolved ? 0.14 : 0.12;
     const speed = evolved ? 29 : 26;
     const chainLightningCount =
-      (evolved ? 3 : 1) + Math.floor(pierceCount / 2);
+      (evolved ? 3 : 1) + Math.floor(pierceCount / 2) + bonusChainTargets;
 
     for (let i = 0; i < totalCount; i++) {
       const offset = (i - (totalCount - 1) / 2) * spreadStep;

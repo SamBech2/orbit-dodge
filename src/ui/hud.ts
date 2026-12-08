@@ -5,9 +5,17 @@ import {
   type BiomeConfig,
 } from '../game/biomes';
 import { UPGRADE_CATALOG } from '../game/constants';
+import {
+  BIOME_APEX_EVOLUTIONS,
+  BIOME_UPGRADE_CATALOG,
+  RELIC_MAP,
+  computeCarriedUpgrades,
+} from '../game/relics';
 import type {
   BiomeId,
   HudSnapshot,
+  RelicId,
+  RelicOption,
   ScreenPoint,
   UpgradeId,
   UpgradeLevels,
@@ -22,6 +30,7 @@ export interface HudCallbacks {
   onMuteToggle: () => void;
   onOpenShowcase: () => void;
   onSelectUpgrade: (id: UpgradeId) => void;
+  onSelectRelic: (id: RelicId) => void;
   onRerollUpgrades: () => void;
   onBanishUpgrade: (id: UpgradeId) => void;
   onDash: () => void;
@@ -104,6 +113,7 @@ export class HudController {
   private readonly biomeClearNameLabel: HTMLElement;
   private readonly biomeClearScoreLabel: HTMLElement;
   private readonly biomeClearLevelLabel: HTMLElement;
+  private readonly biomeClearCarryover: HTMLElement;
   private readonly nextBiomePreview: HTMLElement;
   private readonly nextBiomeNameLabel: HTMLElement;
   private readonly nextBiomeHeroLabel: HTMLElement;
@@ -126,6 +136,9 @@ export class HudController {
   private readonly finalWaveLabel: HTMLElement;
 
   private readonly upgradeModal: HTMLElement;
+  private readonly upgradeModalEyebrow: HTMLElement;
+  private readonly upgradeModalTitle: HTMLElement;
+  private readonly upgradeActionsRow: HTMLElement;
   private readonly upgradeCardsContainer: HTMLElement;
   private readonly modalBuildSummary: HTMLElement;
   private readonly rerollBtn: HTMLButtonElement;
@@ -136,6 +149,8 @@ export class HudController {
 
   private readonly callbacks: HudCallbacks;
   private currentOptions: UpgradeOption[] = [];
+  private currentRelicOptions: RelicOption[] = [];
+  private modalMode: 'upgrade' | 'relic' = 'upgrade';
   private isUpgradeModalOpen = false;
   private modalUnlockAt = 0;
   private lastPhase: HudSnapshot['phase'] | null = null;
@@ -188,6 +203,7 @@ export class HudController {
     this.biomeClearNameLabel = this.requireEl('biome-clear-name');
     this.biomeClearScoreLabel = this.requireEl('biome-clear-score');
     this.biomeClearLevelLabel = this.requireEl('biome-clear-level');
+    this.biomeClearCarryover = this.requireEl('biome-clear-carryover');
     this.nextBiomePreview = this.requireEl('next-biome-preview');
     this.nextBiomeNameLabel = this.requireEl('next-biome-name');
     this.nextBiomeHeroLabel = this.requireEl('next-biome-hero');
@@ -210,6 +226,9 @@ export class HudController {
     this.finalWaveLabel = this.requireEl('final-wave');
 
     this.upgradeModal = this.requireEl('upgrade-modal');
+    this.upgradeModalEyebrow = this.requireEl('upgrade-modal-eyebrow');
+    this.upgradeModalTitle = this.requireEl('upgrade-modal-title');
+    this.upgradeActionsRow = this.requireEl('upgrade-actions-row');
     this.upgradeCardsContainer = this.requireEl('upgrade-cards');
     this.modalBuildSummary = this.requireEl('modal-build-summary');
     this.rerollBtn = this.requireEl('reroll-btn') as HTMLButtonElement;
@@ -299,9 +318,15 @@ export class HudController {
     currentUpgrades: UpgradeLevels,
     evolutions?: HudSnapshot['evolutions'],
     actions: UpgradeModalActions = { rerollsLeft: 0, banishesLeft: 0 },
+    relics: RelicId[] = [],
   ): void {
+    this.modalMode = 'upgrade';
     this.currentOptions = options;
+    this.currentRelicOptions = [];
     this.modalActions = actions;
+    this.upgradeModalEyebrow.textContent = 'LEVEL UP';
+    this.upgradeModalTitle.textContent = 'Choose an Upgrade';
+    this.upgradeActionsRow.classList.remove('hidden');
     this.rerollBtn.textContent = `↻ Reroll (${actions.rerollsLeft})  •  R`;
     this.rerollBtn.disabled = actions.rerollsLeft <= 0;
     this.banishHint.textContent =
@@ -316,12 +341,13 @@ export class HudController {
       this.modalBuildSummary,
       currentUpgrades,
       evolutions,
+      relics,
     );
 
     options.forEach((opt, index) => {
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = `upgrade-card rarity-${opt.rarity}`;
+      card.className = `upgrade-card rarity-${opt.rarity}${opt.biomeTag ? ' biome-signature' : ''}`;
       card.style.setProperty('--accent', opt.accent);
 
       const header = document.createElement('div');
@@ -332,8 +358,12 @@ export class HudController {
       badge.textContent = `${opt.icon} LV ${opt.level + 1}/${opt.maxLevel}`;
 
       const rarity = document.createElement('span');
-      rarity.className = `rarity-tag ${opt.rarity}`;
-      rarity.textContent = opt.rarity.toUpperCase();
+      rarity.className = opt.biomeTag
+        ? 'rarity-tag biome-tag'
+        : `rarity-tag ${opt.rarity}`;
+      rarity.textContent = opt.biomeTag
+        ? `★ ${opt.biomeTag}`
+        : opt.rarity.toUpperCase();
 
       header.append(badge, rarity);
 
@@ -374,9 +404,74 @@ export class HudController {
     this.upgradeModal.classList.remove('hidden');
   }
 
+  public showRelicModal(
+    options: RelicOption[],
+    currentUpgrades: UpgradeLevels,
+    evolutions?: HudSnapshot['evolutions'],
+    relics: RelicId[] = [],
+  ): void {
+    this.modalMode = 'relic';
+    this.currentOptions = [];
+    this.currentRelicOptions = options;
+    this.upgradeModalEyebrow.textContent = 'RELIC CHEST • KEPT ACROSS ALL REALMS';
+    this.upgradeModalTitle.textContent = 'Choose a Passive Relic';
+    this.upgradeActionsRow.classList.add('hidden');
+    this.isUpgradeModalOpen = true;
+    this.modalUnlockAt = performance.now() + MODAL_LOCK_MS;
+    this.upgradeCardsContainer.innerHTML = '';
+
+    this.renderBuildSummary(
+      this.modalBuildSummary,
+      currentUpgrades,
+      evolutions,
+      relics,
+    );
+
+    options.forEach((relic, index) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'upgrade-card relic-card';
+      card.style.setProperty('--accent', relic.accent);
+
+      const header = document.createElement('div');
+      header.className = 'upgrade-card-header';
+
+      const badge = document.createElement('span');
+      badge.className = 'upgrade-badge';
+      badge.textContent = `${relic.icon} RELIC`;
+
+      const tags = document.createElement('span');
+      tags.className = 'rarity-tag relic-tag';
+      tags.textContent = relic.tags.join(' • ');
+
+      header.append(badge, tags);
+
+      const title = document.createElement('h3');
+      title.className = 'upgrade-title';
+      title.textContent = relic.name;
+
+      const desc = document.createElement('p');
+      desc.className = 'upgrade-desc';
+      desc.textContent = relic.description;
+
+      const keyHint = document.createElement('span');
+      keyHint.className = 'upgrade-key';
+      keyHint.textContent = `Tap or press ${index + 1}`;
+
+      card.append(header, title, desc, keyHint);
+      card.addEventListener('click', () => {
+        this.selectRelic(relic.id);
+      });
+      this.upgradeCardsContainer.appendChild(card);
+    });
+
+    this.upgradeModal.classList.remove('hidden');
+  }
+
   public hideUpgradeModal(): void {
     this.isUpgradeModalOpen = false;
     this.currentOptions = [];
+    this.currentRelicOptions = [];
     this.upgradeModal.classList.add('hidden');
   }
 
@@ -453,13 +548,14 @@ export class HudController {
       this.renderHpPips(snapshot.hp, snapshot.maxHp);
     }
 
-    const upgradeSig = `${snapshot.biomeId}|${Object.values(snapshot.upgrades).join(',')}|${snapshot.evolutions.solarRain ? 1 : 0}${snapshot.evolutions.blazingChakrams ? 1 : 0}`;
+    const upgradeSig = `${snapshot.biomeId}|${Object.values(snapshot.upgrades).join(',')}|${snapshot.relics.join(',')}|${snapshot.evolutions.solarRain ? 1 : 0}${snapshot.evolutions.blazingChakrams ? 1 : 0}${snapshot.evolutions.biomeApex ? 1 : 0}`;
     if (upgradeSig !== this.lastUpgradeSig) {
       this.lastUpgradeSig = upgradeSig;
       this.renderBuildSummary(
         this.activeUpgradesStrip,
         snapshot.upgrades,
         snapshot.evolutions,
+        snapshot.relics,
       );
     }
 
@@ -649,7 +745,31 @@ export class HudController {
     this.biomeClearNameLabel.textContent = snapshot.biomeName;
     this.biomeClearScoreLabel.textContent = snapshot.score.toLocaleString();
     this.biomeClearLevelLabel.textContent =
-      '+1 Max HP • +10% Fire Rate • +15% Damage';
+      'Top 3 Upgrades • All Relics • +1 HP • +15% DMG';
+
+    // Show exact top-3 upgrades + relics carrying over across the Realm Portal
+    this.biomeClearCarryover.innerHTML = '';
+    const carried = computeCarriedUpgrades(snapshot.upgrades);
+    const biome = getBiomeConfig(snapshot.biomeId);
+    for (const item of carried) {
+      const meta = UPGRADE_CATALOG.find((u) => u.id === item.id);
+      if (!meta) continue;
+      const override = biome.upgradeOverrides[item.id];
+      const chip = document.createElement('span');
+      chip.className = 'upgrade-chip';
+      chip.style.setProperty('--accent', meta.accent);
+      chip.textContent = `${override?.icon ?? meta.icon} ${override?.title ?? meta.title} Lv.${item.level}`;
+      this.biomeClearCarryover.appendChild(chip);
+    }
+    for (const relicId of snapshot.relics) {
+      const relic = RELIC_MAP[relicId];
+      const chip = document.createElement('span');
+      chip.className = 'upgrade-chip relic-chip';
+      chip.style.setProperty('--accent', relic.accent);
+      chip.textContent = `${relic.icon} ${relic.name}`;
+      chip.title = relic.description;
+      this.biomeClearCarryover.appendChild(chip);
+    }
 
     const nextBiome = getNextBiome(snapshot.biomeId);
     if (nextBiome) {
@@ -747,6 +867,7 @@ export class HudController {
     container: HTMLElement,
     upgrades: UpgradeLevels,
     evolutions?: HudSnapshot['evolutions'],
+    relics: RelicId[] = [],
   ): void {
     const biome = getBiomeConfig(this.activeBiomeId);
     container.innerHTML = '';
@@ -764,6 +885,36 @@ export class HudController {
       evo.textContent = `◈ ${biome.kitSummary.evolutionB.name.toUpperCase()}`;
       evo.title = biome.kitSummary.evolutionB.desc;
       container.appendChild(evo);
+    }
+    if (evolutions?.biomeApex) {
+      const apex = BIOME_APEX_EVOLUTIONS[this.activeBiomeId];
+      const evo = document.createElement('span');
+      evo.className = 'upgrade-chip evolved apex';
+      evo.textContent = `★ ${apex.name.toUpperCase()}`;
+      evo.title = apex.desc;
+      container.appendChild(evo);
+    }
+
+    for (const relicId of relics) {
+      const relic = RELIC_MAP[relicId];
+      const chip = document.createElement('span');
+      chip.className = 'upgrade-chip relic-chip';
+      chip.style.setProperty('--accent', relic.accent);
+      chip.textContent = `${relic.icon}`;
+      chip.title = `${relic.name}: ${relic.description}`;
+      container.appendChild(chip);
+    }
+
+    for (const meta of BIOME_UPGRADE_CATALOG) {
+      if (meta.biomeId !== this.activeBiomeId) continue;
+      const lvl = upgrades[meta.id];
+      if (lvl <= 0) continue;
+      const chip = document.createElement('span');
+      chip.className = 'upgrade-chip biome-chip';
+      chip.style.setProperty('--accent', meta.accent);
+      chip.textContent = `${meta.icon} ${lvl}`;
+      chip.title = `${meta.title} Lv.${lvl} (${meta.biomeTag})`;
+      container.appendChild(chip);
     }
 
     for (const meta of UPGRADE_CATALOG) {
@@ -791,28 +942,46 @@ export class HudController {
   }
 
   private requestReroll(): void {
-    if (!this.isUpgradeModalOpen) return;
+    if (!this.isUpgradeModalOpen || this.modalMode !== 'upgrade') return;
     if (performance.now() < this.modalUnlockAt) return;
     if (this.modalActions.rerollsLeft <= 0) return;
     this.callbacks.onRerollUpgrades();
   }
 
   private requestBanish(id: UpgradeId): void {
-    if (!this.isUpgradeModalOpen) return;
+    if (!this.isUpgradeModalOpen || this.modalMode !== 'upgrade') return;
     if (performance.now() < this.modalUnlockAt) return;
     if (this.modalActions.banishesLeft <= 0) return;
     this.callbacks.onBanishUpgrade(id);
   }
 
   private selectUpgrade(id: UpgradeId): void {
-    if (!this.isUpgradeModalOpen) return;
+    if (!this.isUpgradeModalOpen || this.modalMode !== 'upgrade') return;
     if (performance.now() < this.modalUnlockAt) return;
     this.hideUpgradeModal();
     this.callbacks.onSelectUpgrade(id);
   }
 
+  private selectRelic(id: RelicId): void {
+    if (!this.isUpgradeModalOpen || this.modalMode !== 'relic') return;
+    if (performance.now() < this.modalUnlockAt) return;
+    this.hideUpgradeModal();
+    this.callbacks.onSelectRelic(id);
+  }
+
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
     if (this.isUpgradeModalOpen) {
+      if (this.modalMode === 'relic') {
+        if (event.key === '1' && this.currentRelicOptions[0]) {
+          this.selectRelic(this.currentRelicOptions[0].id);
+        } else if (event.key === '2' && this.currentRelicOptions[1]) {
+          this.selectRelic(this.currentRelicOptions[1].id);
+        } else if (event.key === '3' && this.currentRelicOptions[2]) {
+          this.selectRelic(this.currentRelicOptions[2].id);
+        }
+        return;
+      }
+
       if (event.key === '1' && this.currentOptions[0]) {
         this.selectUpgrade(this.currentOptions[0].id);
       } else if (event.key === '2' && this.currentOptions[1]) {

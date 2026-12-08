@@ -1692,3 +1692,55 @@ body,
     box-shadow: 0 0 22px rgba(255, 108, 72, 0.65);
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Sprint 3 — Build Depth: Biome-Signature Cards & Passive Relics      */
+/* ------------------------------------------------------------------ */
+.upgrade-card.biome-signature {
+  border-color: var(--accent, var(--gold-bright));
+  background: linear-gradient(
+    180deg,
+    rgba(64, 46, 62, 0.92),
+    rgba(36, 26, 40, 0.94)
+  );
+  box-shadow: 0 0 18px rgba(245, 202, 115, 0.14);
+}
+
+.upgrade-card.relic-card {
+  border-color: rgba(245, 202, 115, 0.85);
+  background: linear-gradient(
+    180deg,
+    rgba(74, 52, 34, 0.94),
+    rgba(34, 24, 34, 0.95)
+  );
+  box-shadow: 0 0 24px rgba(245, 202, 115, 0.24);
+}
+
+.rarity-tag.biome-tag {
+  color: #fff6dc;
+  background: color-mix(in srgb, var(--accent, #f5ca73) 34%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent, #f5ca73) 60%, transparent);
+}
+
+.rarity-tag.relic-tag {
+  color: #ffe8a8;
+  background: rgba(245, 202, 115, 0.18);
+  border: 1px solid rgba(245, 202, 115, 0.48);
+}
+
+.upgrade-chip.relic-chip {
+  border-color: rgba(245, 202, 115, 0.72);
+  background: rgba(96, 66, 30, 0.72);
+  color: #fff2cc;
+}
+
+.upgrade-chip.biome-chip {
+  border-color: var(--accent, var(--gold-bright));
+  background: rgba(62, 42, 66, 0.76);
+}
+
+.upgrade-chip.evolved.apex {
+  background: linear-gradient(135deg, #ff7e5f, #f5ca73);
+  color: #201218;
+  border-color: #fff2cc;
+}

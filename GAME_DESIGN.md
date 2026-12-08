@@ -136,3 +136,22 @@ All Sprint 2 logic lives in `src/entities/arenaEvents.ts` (`ArenaEventManager`) 
 3. **Waves 8–10 Arena Shrink:**
    - Starting at Wave 8, a biome-themed outer hazard wall smoothly shrinks the safe radius from `48` → `41.5` (W8) → `36.5` (W9) → `32.5` (W10), escalating pressure for the Wave 10 Biome Lord fight.
    - Beacons automatically spawn inside the current safe radius, lingering outside triggers an urgent HUD warning + periodic `1 HP` damage every `1.4s`, and defeating the Wave 10 Boss recedes the boundary cleanly when the Realm Portal opens.
+
+## v14 Sprint 3 — Build Depth (`feat/v14-build-depth`)
+
+Catalogs and carryover logic live in `src/game/relics.ts`, wired across `src/entities/player.ts`, `src/entities/projectiles.ts`, `src/entities/beacon.ts`, `src/game/engine.ts`, and `src/ui/hud.ts`.
+
+1. **B3 — Cross-Realm Build Carryover (replaces full Prestige Wipe):**
+   - Stepping through the Wave 10 Realm Portal now **carries over your top 3 highest-leveled universal upgrades** (capped at Lv.2 each) plus **all collected Passive Relics**, alongside `+1` permanent Max HP and Realm Mastery (`+10%` fire rate, `+6%` speed, `+15%` damage per cleared realm).
+   - The Realm Cleared screen previews the exact top-3 upgrades and Relics carrying forward.
+2. **B4 — 12 Biome-Exclusive Signature Upgrades + 6 Apex Evolutions (2 per biome, max Lv.3):**
+   - **Desert:** *Mirage Afterimage* (dash launch solar blast) & *Solar Flare* (crits detonate AoE solar splash) → **Sun-King Ascension**.
+   - **Tundra:** *Glacial Shatter* (chilled kills burst into piercing frost splinters) & *Permafrost Execution* (`+25%/lv` damage to chilled foes) → **Absolute Zero**.
+   - **Rainforest:** *Spore Contagion* (venomed kills burst & spread venom) & *Razor Canopy* (`+1/lv` extra chakram ricochet) → **Blight Monarch**.
+   - **Alpine:** *Storm Conduit* (`+1/lv` chain jump & `+35%/lv` arc damage) & *Tailwind Surge* (dash cyclone knocks back enemies & erases shots) → **Tempest Sovereign**.
+   - **Volcanic:** *Blazing Stride* (dash lays burning lava pools along your path) & *Pyroclastic Core* (`30% + 15%/lv` fiery detonation on kill) → **Caldera Titan**.
+   - **Waterworld:** *Grapeshot Salvo* (`+1/lv` cannonball & `+20%/lv` splash radius) & *Riptide Wake* (dash drops a live Whirlpool Mine, `+25%/lv` mine damage) → **Leviathan Dreadnought**.
+   - Reaching Lv.2 in both of a biome's signature upgrades unlocks that realm's **Apex Evolution** (`+15%` all damage + `+25%` signature power).
+3. **B5 — 10 Run-Wide Passive Relics (kept across all 6 realms):**
+   - Drafted (pick 1 of 3 unowned) from **Wave 5 Relic Chests** and **every 3rd Elite kill** (plus 1 bonus upgrade pick right after):
+   - *Cinder Greaves*, *Glass Sunstone*, *Twin Quiver*, *Vampiric Scarab*, *Chrono Compass*, *Beacon Heart*, *Executioner's Seal*, *Storm Magnet*, *Aegis Crest*, and *Volatile Sigil*.
