@@ -3,10 +3,12 @@ import type {
   ArenaObstacle,
   ArenaWall,
   CharacterShowcaseEntry,
+  EliteAffix,
   EnemyKind,
   OasisPool,
   SpawnGate,
   UpgradeId,
+  UpgradeLevels,
   UpgradeRarity,
 } from './types';
 
@@ -86,6 +88,81 @@ export const LOTUS_SPEED_SURGE_MULT = 1.24;
 
 export const BEST_SCORE_STORAGE_KEY = 'sunstone-arena-best-score';
 export const MUTED_STORAGE_KEY = 'sunstone-arena-muted';
+
+// --- Sprint 1: Combat Feel tuning ---------------------------------------
+/** Dash / roll: short burst of speed with brief invulnerability frames. */
+export const DASH_SPEED = 31;
+export const DASH_DURATION = 0.17;
+export const DASH_IFRAME_DURATION = 0.3;
+export const DASH_BASE_COOLDOWN = 2.1;
+export const DASH_MIN_COOLDOWN = 1.15;
+/** Each Move Speed level shortens the dash cooldown by this fraction. */
+export const DASH_COOLDOWN_PER_MOVE_LEVEL = 0.07;
+
+/** Damage & crit scaling. */
+export const POWER_DAMAGE_PER_LEVEL = 0.2;
+export const BASE_CRIT_CHANCE = 0.05;
+export const CRIT_CHANCE_PER_LEVEL = 0.09;
+export const CRIT_MULTIPLIER = 2;
+/** Extra damage per cleared realm (offsets the +45% enemy HP per realm). */
+export const MASTERY_DAMAGE_PER_STACK = 0.15;
+
+/** Weighted level-up card rolls (relative per-card weights). */
+export const UPGRADE_RARITY_WEIGHTS: Record<UpgradeRarity, number> = {
+  common: 1,
+  rare: 0.62,
+  epic: 0.34,
+};
+/** Rare/Epic weight bonus gained per player level (simple luck curve). */
+export const UPGRADE_LUCK_PER_LEVEL = 0.025;
+export const REROLLS_PER_REALM = 2;
+export const BANISHES_PER_REALM = 1;
+
+/** Elite enemy affixes. */
+export const ELITE_MIN_WAVE = 4;
+export const ELITE_BASE_CHANCE = 0.07;
+export const ELITE_CHANCE_PER_WAVE = 0.012;
+export const ELITE_CHANCE_PER_REALM = 0.02;
+export const ELITE_MAX_CHANCE = 0.2;
+export const ELITE_REWARD_MULTIPLIER = 2.5;
+export const VOLATILE_BLAST_RADIUS = 3.8;
+export const VOLATILE_FUSE_SECONDS = 0.8;
+
+export interface EliteAffixMeta {
+  label: string;
+  color: number;
+  hpMult: number;
+  speedMult: number;
+}
+
+export const ELITE_AFFIXES: Record<EliteAffix, EliteAffixMeta> = {
+  hasted: { label: 'HASTED', color: 0x5ef0ff, hpMult: 1.6, speedMult: 1.45 },
+  armored: { label: 'ARMORED', color: 0xffc94a, hpMult: 2.6, speedMult: 0.9 },
+  volatile: { label: 'VOLATILE', color: 0xff4d2e, hpMult: 1.8, speedMult: 1.05 },
+  splitting: { label: 'SPLITTING', color: 0xc77dff, hpMult: 1.7, speedMult: 1 },
+};
+
+export const ELITE_AFFIX_IDS: EliteAffix[] = [
+  'hasted',
+  'armored',
+  'volatile',
+  'splitting',
+];
+
+export function createEmptyUpgradeLevels(): UpgradeLevels {
+  return {
+    fireRate: 0,
+    moveSpeed: 0,
+    multiShot: 0,
+    orbitShield: 0,
+    piercing: 0,
+    magnet: 0,
+    vitality: 0,
+    sunstoneNova: 0,
+    power: 0,
+    critChance: 0,
+  };
+}
 
 // 4 grand broken sandstone archways encircling the central sun-dial plaza
 const ARCH_DIST = 18.5;
@@ -414,11 +491,29 @@ export const UPGRADE_CATALOG: UpgradeMeta[] = [
   {
     id: 'moveSpeed',
     title: 'Faster Move Speed',
-    description: '+14% stride speed for sharper dune kiting and dodges.',
+    description: '+14% stride speed and −7% dash cooldown for sharper kiting.',
     icon: '➤',
     accent: '#4EA8A1',
     rarity: 'common',
     maxLevel: 5,
+  },
+  {
+    id: 'power',
+    title: 'Sunfire Might',
+    description: '+20% damage to every attack, aura and shockwave.',
+    icon: '✷',
+    accent: '#F28C38',
+    rarity: 'common',
+    maxLevel: 5,
+  },
+  {
+    id: 'critChance',
+    title: 'Keen Eye',
+    description: '+9% critical hit chance. Crits deal double damage.',
+    icon: '✧',
+    accent: '#F25C8C',
+    rarity: 'rare',
+    maxLevel: 4,
   },
   {
     id: 'magnet',

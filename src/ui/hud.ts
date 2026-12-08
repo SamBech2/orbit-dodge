@@ -11,6 +11,7 @@ import type {
   ScreenPoint,
   UpgradeId,
   UpgradeLevels,
+  UpgradeModalActions,
   UpgradeOption,
 } from '../game/types';
 
@@ -21,6 +22,9 @@ export interface HudCallbacks {
   onMuteToggle: () => void;
   onOpenShowcase: () => void;
   onSelectUpgrade: (id: UpgradeId) => void;
+  onRerollUpgrades: () => void;
+  onBanishUpgrade: (id: UpgradeId) => void;
+  onDash: () => void;
   onSelectBiome: (id: BiomeId) => void;
   onAdvanceBiome: () => void;
 }
@@ -122,6 +126,11 @@ export class HudController {
   private readonly upgradeModal: HTMLElement;
   private readonly upgradeCardsContainer: HTMLElement;
   private readonly modalBuildSummary: HTMLElement;
+  private readonly rerollBtn: HTMLButtonElement;
+  private readonly banishHint: HTMLElement;
+  private readonly dashBtn: HTMLButtonElement;
+  private readonly dashFill: HTMLElement;
+  private modalActions: UpgradeModalActions = { rerollsLeft: 0, banishesLeft: 0 };
 
   private readonly callbacks: HudCallbacks;
   private currentOptions: UpgradeOption[] = [];
@@ -199,6 +208,20 @@ export class HudController {
     this.upgradeModal = this.requireEl('upgrade-modal');
     this.upgradeCardsContainer = this.requireEl('upgrade-cards');
     this.modalBuildSummary = this.requireEl('modal-build-summary');
+    this.rerollBtn = this.requireEl('reroll-btn') as HTMLButtonElement;
+    this.banishHint = this.requireEl('banish-hint');
+    this.dashBtn = this.requireEl('dash-btn') as HTMLButtonElement;
+    this.dashFill = this.requireEl('dash-fill');
+
+    this.rerollBtn.addEventListener('click', () => {
+      this.requestReroll();
+    });
+    // pointerdown (not click) so the dash fires instantly on touch screens
+    this.dashBtn.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.callbacks.onDash();
+    });
 
     this.requireEl('start-btn').addEventListener('click', () => {
       this.callbacks.onStart();
@@ -253,7 +276,7 @@ export class HudController {
     screenX: number,
     screenY: number,
     text: string,
-    variant: 'score' | 'xp' | 'gold' | 'heal' = 'score',
+    variant: 'score' | 'xp' | 'gold' | 'heal' | 'crit' = 'score',
   ): void {
     const el = document.createElement('span');
     el.className = `float-popup ${variant}`;
@@ -271,8 +294,16 @@ export class HudController {
     options: UpgradeOption[],
     currentUpgrades: UpgradeLevels,
     evolutions?: HudSnapshot['evolutions'],
+    actions: UpgradeModalActions = { rerollsLeft: 0, banishesLeft: 0 },
   ): void {
     this.currentOptions = options;
+    this.modalActions = actions;
+    this.rerollBtn.textContent = `↻ Reroll (${actions.rerollsLeft})  •  R`;
+    this.rerollBtn.disabled = actions.rerollsLeft <= 0;
+    this.banishHint.textContent =
+      actions.banishesLeft > 0
+        ? `✕ Banish removes a card for this realm (${actions.banishesLeft} left)`
+        : 'No banishes left this realm';
     this.isUpgradeModalOpen = true;
     this.modalUnlockAt = performance.now() + MODAL_LOCK_MS;
     this.upgradeCardsContainer.innerHTML = '';
@@ -315,6 +346,21 @@ export class HudController {
       keyHint.textContent = `Tap or press ${index + 1}`;
 
       card.append(header, title, desc, keyHint);
+
+      if (actions.banishesLeft > 0) {
+        const banish = document.createElement('span');
+        banish.className = 'upgrade-banish';
+        banish.setAttribute('role', 'button');
+        banish.setAttribute('aria-label', `Banish ${opt.title}`);
+        banish.title = 'Banish this upgrade for the rest of the realm';
+        banish.textContent = '✕';
+        banish.addEventListener('click', (event) => {
+          event.stopPropagation();
+          this.requestBanish(opt.id);
+        });
+        card.appendChild(banish);
+      }
+
       card.addEventListener('click', () => {
         this.selectUpgrade(opt.id);
       });
@@ -434,6 +480,11 @@ export class HudController {
       this.aegisPill.classList.add('hidden');
       this.aegisPill.classList.remove('ready');
     }
+
+    // Dash cooldown ring (bottom-right)
+    const dashRatio = Math.min(1, Math.max(0, snapshot.dashCharge));
+    this.dashBtn.classList.toggle('ready', snapshot.dashReady);
+    this.dashFill.style.transform = `scaleY(${dashRatio.toFixed(3)})`;
 
     const biomeTag = getShortBiomeTag(snapshot.biomeId, snapshot.biomeName);
     this.waveLabel.textContent = snapshot.wave10BossActive
@@ -573,7 +624,8 @@ export class HudController {
   private populateBiomeClearModal(snapshot: HudSnapshot): void {
     this.biomeClearNameLabel.textContent = snapshot.biomeName;
     this.biomeClearScoreLabel.textContent = snapshot.score.toLocaleString();
-    this.biomeClearLevelLabel.textContent = '+1 Max HP • +10% Mastery';
+    this.biomeClearLevelLabel.textContent =
+      '+1 Max HP • +10% Fire Rate • +15% Damage';
 
     const nextBiome = getNextBiome(snapshot.biomeId);
     if (nextBiome) {
@@ -714,6 +766,20 @@ export class HudController {
     }
   }
 
+  private requestReroll(): void {
+    if (!this.isUpgradeModalOpen) return;
+    if (performance.now() < this.modalUnlockAt) return;
+    if (this.modalActions.rerollsLeft <= 0) return;
+    this.callbacks.onRerollUpgrades();
+  }
+
+  private requestBanish(id: UpgradeId): void {
+    if (!this.isUpgradeModalOpen) return;
+    if (performance.now() < this.modalUnlockAt) return;
+    if (this.modalActions.banishesLeft <= 0) return;
+    this.callbacks.onBanishUpgrade(id);
+  }
+
   private selectUpgrade(id: UpgradeId): void {
     if (!this.isUpgradeModalOpen) return;
     if (performance.now() < this.modalUnlockAt) return;
@@ -729,6 +795,8 @@ export class HudController {
         this.selectUpgrade(this.currentOptions[1].id);
       } else if (event.key === '3' && this.currentOptions[2]) {
         this.selectUpgrade(this.currentOptions[2].id);
+      } else if (event.code === 'KeyR') {
+        this.requestReroll();
       }
       return;
     }

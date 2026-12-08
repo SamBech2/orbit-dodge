@@ -155,7 +155,7 @@ export const RAINFOREST_BIOME: BiomeConfig = {
     },
     moveSpeed: {
       title: 'Panther Stride',
-      description: '+14% footing speed for nimble weaving through canopy ruins.',
+      description: '+14% footing speed for nimble weaving through canopy ruins; −7% dash cooldown.',
       icon: '➤',
     },
     magnet: {

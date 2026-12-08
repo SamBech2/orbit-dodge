@@ -8,10 +8,20 @@ import {
 } from '../game/collision';
 import {
   ARENA_RADIUS,
+  BASE_CRIT_CHANCE,
   BEACON_FIRE_MULTIPLIER,
+  CRIT_CHANCE_PER_LEVEL,
+  CRIT_MULTIPLIER,
+  DASH_BASE_COOLDOWN,
+  DASH_COOLDOWN_PER_MOVE_LEVEL,
+  DASH_DURATION,
+  DASH_IFRAME_DURATION,
+  DASH_MIN_COOLDOWN,
+  DASH_SPEED,
   FEVER_FIRE_MULTIPLIER,
   LOTUS_SPEED_SURGE_DURATION,
   LOTUS_SPEED_SURGE_MULT,
+  MASTERY_DAMAGE_PER_STACK,
   PALETTE,
   PLAYER_AUTO_AIM_RANGE,
   PLAYER_BASE_FIRE_INTERVAL,
@@ -19,6 +29,8 @@ import {
   PLAYER_BASE_SPEED,
   PLAYER_INVULN_DURATION,
   PLAYER_RADIUS,
+  POWER_DAMAGE_PER_LEVEL,
+  createEmptyUpgradeLevels,
 } from '../game/constants';
 import { getGlowSpriteTexture } from '../game/textures';
 import type {
@@ -29,6 +41,18 @@ import type {
   WeaponEvolutions,
 } from '../game/types';
 import { buildHeroRigForBiome, type CharacterRig } from './models';
+
+export interface DamageRoll {
+  damage: number;
+  crit: boolean;
+}
+
+export interface DashState {
+  ready: boolean;
+  /** 0 → just used, 1 → fully recharged. */
+  charge: number;
+  active: boolean;
+}
 
 export interface ShieldOrbPosition {
   x: number;
@@ -115,16 +139,7 @@ export class Player {
 
   public hp = PLAYER_BASE_MAX_HP;
   public maxHp = PLAYER_BASE_MAX_HP;
-  public upgrades: UpgradeLevels = {
-    fireRate: 0,
-    moveSpeed: 0,
-    multiShot: 0,
-    orbitShield: 0,
-    piercing: 0,
-    magnet: 0,
-    vitality: 0,
-    sunstoneNova: 0,
-  };
+  public upgrades: UpgradeLevels = createEmptyUpgradeLevels();
 
   private biomeConfig: BiomeConfig = DESERT_BIOME;
   private realmMasteryStacks = 0;
@@ -231,6 +246,14 @@ export class Player {
 
   private invulnTimer = 0;
   private hitFlashTimer = 0;
+
+  // Dash / roll state (i-frames are tracked separately from post-hit invulnerability)
+  private dashTimer = 0;
+  private dashCooldownTimer = 0;
+  private dashIFrameTimer = 0;
+  private dashDirX = 0;
+  private dashDirZ = 1;
+  private dashTrailTimer = 0;
   private speedSurgeTimer = 0;
   private muzzleTimer = 0;
   private attackPulse = 0;
@@ -779,6 +802,7 @@ export class Player {
     this.chakramsEvolvedVisual = false;
     this.invulnTimer = 0;
     this.hitFlashTimer = 0;
+    this.resetDashState();
     this.speedSurgeTimer = 0;
     this.muzzleTimer = 0;
     this.attackPulse = 0;
@@ -798,16 +822,7 @@ export class Player {
     this.novaAnimTimer = 0;
     this.novaRing.visible = false;
     this.targetReticle.visible = false;
-    this.upgrades = {
-      fireRate: 0,
-      moveSpeed: 0,
-      multiShot: 0,
-      orbitShield: 0,
-      piercing: 0,
-      magnet: 0,
-      vitality: 0,
-      sunstoneNova: 0,
-    };
+    this.upgrades = createEmptyUpgradeLevels();
     this.characterPivot.visible = true;
     this.characterPivot.rotation.set(0, 0, 0);
     this.dustSpawnTimer = 0;
@@ -835,6 +850,7 @@ export class Player {
     this.hp = this.maxHp;
     this.invulnTimer = 0;
     this.hitFlashTimer = 0;
+    this.resetDashState();
     this.speedSurgeTimer = 0;
     this.muzzleTimer = 0;
     this.attackPulse = 0;
@@ -854,16 +870,7 @@ export class Player {
     this.novaAnimTimer = 0;
     this.novaRing.visible = false;
     this.targetReticle.visible = false;
-    this.upgrades = {
-      fireRate: 0,
-      moveSpeed: 0,
-      multiShot: 0,
-      orbitShield: 0,
-      piercing: 0,
-      magnet: 0,
-      vitality: 0,
-      sunstoneNova: 0,
-    };
+    this.upgrades = createEmptyUpgradeLevels();
     this.rig.setHitFlash(false);
     this.rig.setAimYawOffset?.(0);
     this.wasFlashing = false;
@@ -972,6 +979,107 @@ export class Player {
     return this.upgrades.piercing;
   }
 
+  /** Multiplier applied to every source of player damage (Power + Realm Mastery). */
+  public getDamageMultiplier(): number {
+    return (
+      (1 + this.upgrades.power * POWER_DAMAGE_PER_LEVEL) *
+      (1 + this.realmMasteryStacks * MASTERY_DAMAGE_PER_STACK)
+    );
+  }
+
+  public getCritChance(): number {
+    return Math.min(
+      0.6,
+      BASE_CRIT_CHANCE + this.upgrades.critChance * CRIT_CHANCE_PER_LEVEL,
+    );
+  }
+
+  /** Scales a base hit by the damage multiplier and rolls for a critical strike. */
+  public rollDamage(baseDamage: number): DamageRoll {
+    const crit = Math.random() < this.getCritChance();
+    const damage =
+      baseDamage * this.getDamageMultiplier() * (crit ? CRIT_MULTIPLIER : 1);
+    return { damage, crit };
+  }
+
+  public getDashCooldown(): number {
+    return Math.max(
+      DASH_MIN_COOLDOWN,
+      DASH_BASE_COOLDOWN *
+        (1 - this.upgrades.moveSpeed * DASH_COOLDOWN_PER_MOVE_LEVEL),
+    );
+  }
+
+  public getDashState(): DashState {
+    const cooldown = this.getDashCooldown();
+    return {
+      ready: this.dashCooldownTimer <= 0 && this.dashTimer <= 0,
+      charge: 1 - Math.min(1, this.dashCooldownTimer / cooldown),
+      active: this.dashTimer > 0,
+    };
+  }
+
+  /** True while dash i-frames are active: enemies and shots pass through. */
+  public isDashInvulnerable(): boolean {
+    return this.dashIFrameTimer > 0;
+  }
+
+  /**
+   * Starts a dash in the input direction (or current facing when idle).
+   * Returns false if the dash is still on cooldown.
+   */
+  public tryDash(input: InputVector): boolean {
+    if (this.hp <= 0 || this.dashTimer > 0 || this.dashCooldownTimer > 0) {
+      return false;
+    }
+    const mag = Math.hypot(input.x, input.z);
+    if (mag > 0.15) {
+      this.dashDirX = input.x / mag;
+      this.dashDirZ = input.z / mag;
+    } else {
+      this.dashDirX = Math.sin(this.facingAngle);
+      this.dashDirZ = Math.cos(this.facingAngle);
+    }
+    this.dashTimer = DASH_DURATION;
+    this.dashIFrameTimer = DASH_IFRAME_DURATION;
+    this.dashCooldownTimer = this.getDashCooldown();
+    this.dashTrailTimer = 0;
+    this.facingAngle = Math.atan2(this.dashDirX, this.dashDirZ);
+    this.triggerPop(1.16);
+    return true;
+  }
+
+  private resetDashState(): void {
+    this.dashTimer = 0;
+    this.dashCooldownTimer = 0;
+    this.dashIFrameTimer = 0;
+    this.dashTrailTimer = 0;
+  }
+
+  /** Short-lived biome-accent afterimage puff left along the dash path. */
+  private spawnDashTrailPuff(): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color: this.biomeConfig.atmosphere.accentColor,
+      transparent: true,
+      opacity: 0.7,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.dustGeo, mat);
+    mesh.position.set(this.position.x, 0.55, this.position.z);
+    mesh.scale.set(1.25, 1.9, 1.25);
+    this.scene.add(mesh);
+    this.dustPuffs.push({
+      mesh,
+      mat,
+      life: 0.3,
+      maxLife: 0.3,
+      vy: 0.4,
+      vx: -this.dashDirX * 1.2,
+      vz: -this.dashDirZ * 1.2,
+    });
+  }
+
   public getMagnetRadius(): number {
     return 3.9 * (1 + this.upgrades.magnet * 0.45);
   }
@@ -1034,7 +1142,12 @@ export class Player {
   public tryAbsorbWithAegis(): AegisAbsorbResult {
     const kind: 'frost' | 'hull' =
       this.biomeConfig.defenseStyle === 'whirlpoolMines' ? 'hull' : 'frost';
-    if (this.invulnTimer > 0 || !this.hasAegisDefense() || !this.aegisReady) {
+    if (
+      this.invulnTimer > 0 ||
+      this.dashIFrameTimer > 0 ||
+      !this.hasAegisDefense() ||
+      !this.aegisReady
+    ) {
       return { absorbed: false, kind, radius: 0 };
     }
 
@@ -1354,7 +1467,7 @@ export class Player {
   }
 
   public takeDamage(amount = 1): boolean {
-    if (this.invulnTimer > 0 || this.hp <= 0) {
+    if (this.invulnTimer > 0 || this.dashIFrameTimer > 0 || this.hp <= 0) {
       return false;
     }
     this.hp = Math.max(0, this.hp - amount);
@@ -1408,12 +1521,32 @@ export class Player {
       turnLerp = 8.8;
     }
 
-    const desiredVx = input.x * maxSpeed;
-    const desiredVz = input.z * maxSpeed;
-    const accelRate = inputMag > 0.05 ? accel : decel;
-    const velAlpha = 1 - Math.exp(-accelRate * dt);
-    this.vx += (desiredVx - this.vx) * velAlpha;
-    this.vz += (desiredVz - this.vz) * velAlpha;
+    if (this.dashCooldownTimer > 0) {
+      this.dashCooldownTimer = Math.max(0, this.dashCooldownTimer - dt);
+    }
+    if (this.dashIFrameTimer > 0) {
+      this.dashIFrameTimer = Math.max(0, this.dashIFrameTimer - dt);
+    }
+
+    if (this.dashTimer > 0) {
+      // Dash burst overrides steering; exit at cruising speed for a crisp stop
+      this.dashTimer = Math.max(0, this.dashTimer - dt);
+      const dashSpeed = this.dashTimer > 0 ? DASH_SPEED : maxSpeed;
+      this.vx = this.dashDirX * dashSpeed;
+      this.vz = this.dashDirZ * dashSpeed;
+      this.dashTrailTimer -= dt;
+      if (this.dashTrailTimer <= 0) {
+        this.dashTrailTimer = 0.028;
+        this.spawnDashTrailPuff();
+      }
+    } else {
+      const desiredVx = input.x * maxSpeed;
+      const desiredVz = input.z * maxSpeed;
+      const accelRate = inputMag > 0.05 ? accel : decel;
+      const velAlpha = 1 - Math.exp(-accelRate * dt);
+      this.vx += (desiredVx - this.vx) * velAlpha;
+      this.vz += (desiredVz - this.vz) * velAlpha;
+    }
 
     const actualSpeed = Math.hypot(this.vx, this.vz);
     if (actualSpeed < 0.03 && inputMag <= 0.05) {

@@ -151,7 +151,7 @@ export const WATERWORLD_BIOME: BiomeConfig = {
     },
     moveSpeed: {
       title: 'Full Sails',
-      description: '+14% galleon cruising speed and tighter rudder turns.',
+      description: '+14% galleon cruising speed and tighter rudder turns; −7% dash cooldown.',
       icon: '⛵',
     },
     magnet: {

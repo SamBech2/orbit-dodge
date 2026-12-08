@@ -60,6 +60,9 @@ export type EnemyKind =
 
 export type ShowcaseCharacterId = 'hero' | EnemyKind;
 
+/** Elite enemy modifiers rolled onto regular spawns from Wave 4 onward. */
+export type EliteAffix = 'hasted' | 'armored' | 'volatile' | 'splitting';
+
 export type UpgradeId =
   | 'fireRate'
   | 'moveSpeed'
@@ -68,9 +71,17 @@ export type UpgradeId =
   | 'piercing'
   | 'magnet'
   | 'vitality'
-  | 'sunstoneNova';
+  | 'sunstoneNova'
+  | 'power'
+  | 'critChance';
 
 export type UpgradeRarity = 'common' | 'rare' | 'epic';
+
+/** Remaining per-realm level-up modal actions. */
+export interface UpgradeModalActions {
+  rerollsLeft: number;
+  banishesLeft: number;
+}
 
 export interface UpgradeOption {
   id: UpgradeId;
@@ -141,6 +152,8 @@ export interface UpgradeLevels {
   magnet: number;
   vitality: number;
   sunstoneNova: number;
+  power: number;
+  critChance: number;
 }
 
 export interface ScreenPoint {
@@ -191,6 +204,8 @@ export interface HudSnapshot {
   aegisVisible: boolean;
   aegisReady: boolean;
   aegisCharge: number;
+  dashReady: boolean;
+  dashCharge: number;
   healingZoneCharge: number;
   clearedBiomes: BiomeId[];
 }

@@ -150,7 +150,7 @@ export const VOLCANIC_BIOME: BiomeConfig = {
     },
     moveSpeed: {
       title: 'Ember Stride',
-      description: '+14% footing speed across cracked volcanic basalt.',
+      description: '+14% footing speed across cracked volcanic basalt; −7% dash cooldown.',
       icon: '➤',
     },
     magnet: {

@@ -1,5 +1,5 @@
 import { SunstoneBeacon } from '../entities/beacon';
-import { EnemyManager } from '../entities/enemies';
+import { EnemyManager, type EnemyEntity } from '../entities/enemies';
 import {
   InteractableManager,
   type UrnBlastEvent,
@@ -22,18 +22,31 @@ import {
 } from './biomes';
 import { setActiveArenaLayout } from './collision';
 import {
+  BANISHES_PER_REALM,
   BEACON_SCORE_MULTIPLIER,
   BEST_SCORE_STORAGE_KEY,
   COMBO_DECAY_SECONDS,
+  ELITE_AFFIXES,
+  ELITE_AFFIX_IDS,
+  ELITE_BASE_CHANCE,
+  ELITE_CHANCE_PER_REALM,
+  ELITE_CHANCE_PER_WAVE,
+  ELITE_MAX_CHANCE,
+  ELITE_MIN_WAVE,
   FEVER_COMBO_THRESHOLD,
   PALETTE,
   PLAYER_AUTO_AIM_RANGE,
+  REROLLS_PER_REALM,
   UPGRADE_CATALOG,
+  UPGRADE_LUCK_PER_LEVEL,
+  UPGRADE_RARITY_WEIGHTS,
+  type UpgradeMeta,
 } from './constants';
 import { InputController } from './input';
 import { ArenaScene } from './scene';
 import type {
   BiomeId,
+  EliteAffix,
   EnemyKind,
   GamePhase,
   UpgradeId,
@@ -84,6 +97,12 @@ export class GameEngine {
   private unlockedSolarRain = false;
   private unlockedBlazingChakrams = false;
 
+  // Level-up modal: per-realm Reroll / Banish charges and the visible hand
+  private rerollsLeft = REROLLS_PER_REALM;
+  private banishesLeft = BANISHES_PER_REALM;
+  private readonly banishedUpgrades = new Set<UpgradeId>();
+  private currentUpgradeOptions: UpgradeOption[] = [];
+
   private spawnTimer = 0.8;
   private fireTimer = 0;
   private playerInBeacon = false;
@@ -132,6 +151,9 @@ export class GameEngine {
         this.showcase.open(0, this.currentBiome.id);
       },
       onSelectUpgrade: (id) => this.applyUpgradeAndResume(id),
+      onRerollUpgrades: () => this.rerollUpgradeOptions(),
+      onBanishUpgrade: (id) => this.banishUpgradeOption(id),
+      onDash: () => this.input.requestDash(),
       onSelectBiome: (id) => this.selectBiome(id),
       onAdvanceBiome: () => this.advanceToNextBiome(),
     });
@@ -228,6 +250,7 @@ export class GameEngine {
     this.pendingUpgrades = 0;
     this.unlockedSolarRain = false;
     this.unlockedBlazingChakrams = false;
+    this.resetUpgradeModalCharges();
 
     this.applyBiome(next, true);
     this.phase = 'playing';
@@ -257,6 +280,7 @@ export class GameEngine {
     this.pendingUpgrades = 0;
     this.unlockedSolarRain = false;
     this.unlockedBlazingChakrams = false;
+    this.resetUpgradeModalCharges();
 
     this.phase = 'playing';
     this.input.setEnabled(true);
@@ -346,42 +370,153 @@ export class GameEngine {
     this.arena.addShake(0.18);
     this.phase = 'levelup';
     this.input.setEnabled(false);
+    this.currentUpgradeOptions = this.rollUpgradeOptions(3, new Set());
+    this.presentUpgradeOptions();
+    this.syncHud();
+  }
 
-    // Filter out maxed-out upgrades (fallback to full list if everything maxed)
-    let pool = UPGRADE_CATALOG.filter(
-      (meta) => this.player.upgrades[meta.id] < meta.maxLevel,
-    );
-    if (pool.length === 0) {
-      pool = [...UPGRADE_CATALOG];
-    }
-
-    for (let i = pool.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      const tmp = pool[i];
-      pool[i] = pool[j];
-      pool[j] = tmp;
-    }
-
-    const options: UpgradeOption[] = pool.slice(0, 3).map((meta) => {
-      const override = this.currentBiome.upgradeOverrides[meta.id];
-      return {
-        id: meta.id,
-        title: override?.title ?? meta.title,
-        description: override?.description ?? meta.description,
-        icon: override?.icon ?? meta.icon,
-        accent: meta.accent,
-        rarity: meta.rarity,
-        level: this.player.upgrades[meta.id],
-        maxLevel: meta.maxLevel,
-      };
-    });
-
+  private presentUpgradeOptions(): void {
     this.hud.showUpgradeModal(
-      options,
+      this.currentUpgradeOptions,
       this.player.upgrades,
       this.player.getEvolutions(),
+      { rerollsLeft: this.rerollsLeft, banishesLeft: this.banishesLeft },
     );
-    this.syncHud();
+  }
+
+  private resetUpgradeModalCharges(): void {
+    this.rerollsLeft = REROLLS_PER_REALM;
+    this.banishesLeft = BANISHES_PER_REALM;
+    this.banishedUpgrades.clear();
+    this.currentUpgradeOptions = [];
+  }
+
+  /** Relative roll weight for a card: rarity base weight + per-level luck for rare/epic. */
+  private getUpgradeWeight(meta: UpgradeMeta): number {
+    const base = UPGRADE_RARITY_WEIGHTS[meta.rarity];
+    if (meta.rarity === 'common') return base;
+    const luck = 1 + (this.level - 1) * UPGRADE_LUCK_PER_LEVEL;
+    return base * Math.min(2, luck);
+  }
+
+  /**
+   * Weighted sampling without replacement. Skips maxed and banished upgrades;
+   * `exclude` keeps rerolls from re-showing the same cards when possible.
+   */
+  private rollUpgradeOptions(
+    count: number,
+    exclude: Set<UpgradeId>,
+  ): UpgradeOption[] {
+    const available = UPGRADE_CATALOG.filter(
+      (meta) =>
+        this.player.upgrades[meta.id] < meta.maxLevel &&
+        !this.banishedUpgrades.has(meta.id),
+    );
+    let pool = available.filter((meta) => !exclude.has(meta.id));
+    if (pool.length < count) {
+      // Not enough fresh cards: allow repeats of excluded cards before giving up
+      pool = available.length > 0 ? [...available] : [...UPGRADE_CATALOG];
+    }
+
+    const picked: UpgradeMeta[] = [];
+    while (picked.length < count && pool.length > 0) {
+      const total = pool.reduce((sum, m) => sum + this.getUpgradeWeight(m), 0);
+      let r = Math.random() * total;
+      let idx = 0;
+      for (; idx < pool.length - 1; idx++) {
+        r -= this.getUpgradeWeight(pool[idx]);
+        if (r <= 0) break;
+      }
+      picked.push(pool[idx]);
+      pool.splice(idx, 1);
+    }
+
+    return picked.map((meta) => this.toUpgradeOption(meta));
+  }
+
+  private toUpgradeOption(meta: UpgradeMeta): UpgradeOption {
+    const override = this.currentBiome.upgradeOverrides[meta.id];
+    return {
+      id: meta.id,
+      title: override?.title ?? meta.title,
+      description: override?.description ?? meta.description,
+      icon: override?.icon ?? meta.icon,
+      accent: meta.accent,
+      rarity: meta.rarity,
+      level: this.player.upgrades[meta.id],
+      maxLevel: meta.maxLevel,
+    };
+  }
+
+  private rerollUpgradeOptions(): void {
+    if (this.phase !== 'levelup' || this.rerollsLeft <= 0) return;
+    this.rerollsLeft -= 1;
+    const shown = new Set(this.currentUpgradeOptions.map((o) => o.id));
+    this.currentUpgradeOptions = this.rollUpgradeOptions(3, shown);
+    this.audio.playPickup(false);
+    this.presentUpgradeOptions();
+  }
+
+  private banishUpgradeOption(id: UpgradeId): void {
+    if (this.phase !== 'levelup' || this.banishesLeft <= 0) return;
+    const index = this.currentUpgradeOptions.findIndex((o) => o.id === id);
+    if (index === -1) return;
+    this.banishesLeft -= 1;
+    this.banishedUpgrades.add(id);
+    const shown = new Set(this.currentUpgradeOptions.map((o) => o.id));
+    const replacement = this.rollUpgradeOptions(1, shown)[0];
+    if (replacement && !shown.has(replacement.id)) {
+      this.currentUpgradeOptions[index] = replacement;
+    } else {
+      this.currentUpgradeOptions.splice(index, 1);
+    }
+    this.audio.playHit();
+    this.presentUpgradeOptions();
+  }
+
+  private rollEliteAffix(kind: EnemyKind): EliteAffix | null {
+    if (kind === 'warlord' || this.wave < ELITE_MIN_WAVE) return null;
+    const chance = Math.min(
+      ELITE_MAX_CHANCE,
+      ELITE_BASE_CHANCE +
+        (this.wave - ELITE_MIN_WAVE) * ELITE_CHANCE_PER_WAVE +
+        this.biomeStageIndex * ELITE_CHANCE_PER_REALM,
+    );
+    if (Math.random() >= chance) return null;
+    return ELITE_AFFIX_IDS[Math.floor(Math.random() * ELITE_AFFIX_IDS.length)];
+  }
+
+  /** Applies the player's damage multiplier (Power + Realm Mastery) to any hit. */
+  private damageEnemyScaled(
+    enemy: EnemyEntity,
+    baseDamage: number,
+    knockbackX = 0,
+    knockbackZ = 0,
+  ): boolean {
+    return this.enemies.damageEnemy(
+      enemy,
+      baseDamage * this.player.getDamageMultiplier(),
+      knockbackX,
+      knockbackZ,
+    );
+  }
+
+  private handleEliteKills(): void {
+    const kills = this.enemies.drainEliteKills();
+    for (const kill of kills) {
+      const meta = ELITE_AFFIXES[kill.affix];
+      this.spawnWorldPopup(kill.x, 2.0, kill.z, `${meta.label} ELITE SLAIN!`, 'gold');
+      this.arena.addShake(0.2);
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI * 2 + Math.random() * 0.5;
+        this.pickups.spawnShard(
+          kill.x + Math.cos(a) * 1.2,
+          kill.z + Math.sin(a) * 1.2,
+          10,
+          true,
+        );
+      }
+    }
   }
 
   private endRun(): void {
@@ -480,6 +615,10 @@ export class GameEngine {
     }
 
     const moveInput = this.input.getVector();
+    if (this.input.consumeDash() && this.player.tryDash(moveInput)) {
+      this.audio.playDash();
+      this.arena.addShake(0.08);
+    }
     this.player.update(moveInput, dt);
 
     // 3D Wave 10 Realm Transition Portal check
@@ -637,7 +776,7 @@ export class GameEngine {
           const score = enemy.score;
           const xp = enemy.xp;
           const isRealmBoss = enemy.isRealmBoss;
-          const killed = this.enemies.damageEnemy(
+          const killed = this.damageEnemyScaled(
             enemy,
             1,
             (dx / dist) * zephyr.pushForce,
@@ -675,7 +814,7 @@ export class GameEngine {
           const score = enemy.score;
           const xp = enemy.xp;
           const isRealmBoss = enemy.isRealmBoss;
-          const killed = this.enemies.damageEnemy(
+          const killed = this.damageEnemyScaled(
             enemy,
             cinder.damage,
             (dx / dist) * 4.2,
@@ -729,6 +868,8 @@ export class GameEngine {
             this.player.position.z,
             useAmbushRing ? 'ring' : 'gate',
             (gateIdx, dur) => this.arena.pulseGate(gateIdx, dur),
+            false,
+            this.rollEliteAffix(kind),
           );
         }
       }
@@ -794,6 +935,21 @@ export class GameEngine {
       this.arena.camera.quaternion,
       {
         onAcolyteFire: () => this.audio.playSniperFire(),
+        onEliteMaterialize: (ex, ez, affix) => {
+          this.spawnWorldPopup(ex, 2.4, ez, `${ELITE_AFFIXES[affix].label} ELITE`, 'crit');
+        },
+        onVolatileDetonate: (bx, bz, radius) => {
+          this.arena.addShake(0.4);
+          this.audio.playKill(true);
+          // Volatile blasts hurt everything nearby, enemies included
+          this.triggerRadialShockwave(bx, bz, radius, 2);
+          const dx = this.player.position.x - bx;
+          const dz = this.player.position.z - bz;
+          const hitR = radius + this.player.radius * 0.5;
+          if (dx * dx + dz * dz <= hitR * hitR) {
+            this.applyPlayerDamage(dx, dz);
+          }
+        },
         onBossMaterialize: () => {
           this.arena.addShake(0.6);
           this.audio.playBeaconBurst();
@@ -825,7 +981,7 @@ export class GameEngine {
           const xp = enemy.xp;
           const isRealmBoss = enemy.isRealmBoss;
           this.enemies.spawnImpactRing(ex, ez, 0x4ef57c, enemy.radius * 1.45);
-          const killed = this.enemies.damageEnemy(enemy, damage, 0, 0);
+          const killed = this.damageEnemyScaled(enemy, damage, 0, 0);
           if (killed) {
             this.handleEnemyKilled(ex, ez, kind, score, xp, isRealmBoss);
           }
@@ -846,7 +1002,7 @@ export class GameEngine {
         const xp = enemy.xp;
         const isRealmBoss = enemy.isRealmBoss;
         this.enemies.spawnImpactRing(ex, ez, 0xff6b3d, 1.2);
-        const killed = this.enemies.damageEnemy(enemy, 1, 0, 0);
+        const killed = this.damageEnemyScaled(enemy, 1, 0, 0);
         if (killed) {
           this.handleEnemyKilled(ex, ez, kind, score, xp, isRealmBoss);
         }
@@ -855,6 +1011,7 @@ export class GameEngine {
 
     // Resolve collisions
     this.resolveProjectileHits();
+    this.handleEliteKills();
     this.resolveShieldHits();
     this.resolvePlayerHits();
     if (this.phase !== 'playing') {
@@ -1034,7 +1191,7 @@ export class GameEngine {
         const score = e.score;
         const xp = e.xp;
         const isRealmBoss = e.isRealmBoss;
-        const killed = this.enemies.damageEnemy(
+        const killed = this.damageEnemyScaled(
           e,
           damage,
           (dx / dist) * 11,
@@ -1080,7 +1237,7 @@ export class GameEngine {
         const score = other.score;
         const xp = other.xp;
         const isRealmBoss = other.isRealmBoss;
-        const killed = this.enemies.damageEnemy(
+        const killed = this.damageEnemyScaled(
           other,
           splashDamage,
           (dx / dist) * 7.5,
@@ -1174,13 +1331,17 @@ export class GameEngine {
           }
 
           const speed = Math.hypot(p.vx, p.vz) || 1;
-          const kb = p.splashRadius > 0 ? 4.4 : 3.2;
+          const roll = this.player.rollDamage(p.damage);
+          const kb = (p.splashRadius > 0 ? 4.4 : 3.2) * (roll.crit ? 1.5 : 1);
           const killed = this.enemies.damageEnemy(
             e,
-            p.damage,
+            roll.damage,
             (p.vx / speed) * kb,
             (p.vz / speed) * kb,
           );
+          if (roll.crit) {
+            this.spawnWorldPopup(enemyX, 1.6, enemyZ, 'CRIT!', 'crit');
+          }
 
           if (killed) {
             this.handleEnemyKilled(
@@ -1248,7 +1409,7 @@ export class GameEngine {
               const cdx = tx - prevX;
               const cdz = tz - prevZ;
               const cDist = Math.hypot(cdx, cdz) || 1;
-              const chainKilled = this.enemies.damageEnemy(
+              const chainKilled = this.damageEnemyScaled(
                 chainTarget,
                 1,
                 (cdx / cDist) * 2.4,
@@ -1317,7 +1478,7 @@ export class GameEngine {
           const score = e.score;
           const xp = e.xp;
           const isRealmBoss = e.isRealmBoss;
-          const killed = this.enemies.damageEnemy(
+          const killed = this.damageEnemyScaled(
             e,
             orb.damage,
             (pdx / dist) * 8.5,
@@ -1337,6 +1498,9 @@ export class GameEngine {
   }
 
   private resolvePlayerHits(): void {
+    // Dash i-frames: bodies and enemy shots pass straight through
+    if (this.player.isDashInvulnerable()) return;
+
     // 1. Enemy body collisions
     for (const e of this.enemies.enemies) {
       const dx = this.player.position.x - e.x;
@@ -1553,7 +1717,7 @@ export class GameEngine {
     y: number,
     z: number,
     text: string,
-    variant: 'score' | 'xp' | 'gold' | 'heal',
+    variant: 'score' | 'xp' | 'gold' | 'heal' | 'crit',
   ): void {
     const pt = this.arena.projectToScreen(x, y, z);
     if (pt.inFront) {
@@ -1576,6 +1740,7 @@ export class GameEngine {
           )
         : null;
     const aegis = this.player.getAegisState();
+    const dash = this.player.getDashState();
     const biomeIndex = Math.max(
       0,
       ACTIVE_BIOMES.findIndex((b) => b.id === this.currentBiome.id),
@@ -1626,6 +1791,8 @@ export class GameEngine {
       aegisVisible: aegis.visible,
       aegisReady: aegis.ready,
       aegisCharge: aegis.charge,
+      dashReady: dash.ready,
+      dashCharge: dash.charge,
       healingZoneCharge: this.healingZoneCharge,
       clearedBiomes: this.clearedBiomes,
     });

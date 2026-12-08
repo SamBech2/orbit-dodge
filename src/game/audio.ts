@@ -258,6 +258,23 @@ export class SoundEngine {
     });
   }
 
+  /** Airy rising whoosh for the dash / roll. */
+  public playDash(): void {
+    this.noise({
+      filterFreq: 2600,
+      q: 0.7,
+      duration: 0.16,
+      gain: 0.13,
+    });
+    this.tone({
+      type: 'sine',
+      freqStart: 320,
+      freqEnd: 760,
+      duration: 0.12,
+      gain: 0.07,
+    });
+  }
+
   public playKill(heavy = false): void {
     this.tone({
       type: 'triangle',
