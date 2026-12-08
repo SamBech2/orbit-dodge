@@ -32,10 +32,15 @@ import {
   POWER_DAMAGE_PER_LEVEL,
   createEmptyUpgradeLevels,
 } from '../game/constants';
+import {
+  BIOME_SIGNATURE_PAIRS,
+  computeCarriedUpgrades,
+} from '../game/relics';
 import { getGlowSpriteTexture } from '../game/textures';
 import type {
   DefenseStyle,
   InputVector,
+  RelicId,
   UpgradeId,
   UpgradeLevels,
   WeaponEvolutions,
@@ -140,6 +145,7 @@ export class Player {
   public hp = PLAYER_BASE_MAX_HP;
   public maxHp = PLAYER_BASE_MAX_HP;
   public upgrades: UpgradeLevels = createEmptyUpgradeLevels();
+  public readonly relics = new Set<RelicId>();
 
   private biomeConfig: BiomeConfig = DESERT_BIOME;
   private realmMasteryStacks = 0;
@@ -254,6 +260,8 @@ export class Player {
   private dashDirX = 0;
   private dashDirZ = 1;
   private dashTrailTimer = 0;
+  private dashFireBoostTimer = 0;
+  private dashArrived = false;
   private speedSurgeTimer = 0;
   private muzzleTimer = 0;
   private attackPulse = 0;
@@ -785,13 +793,21 @@ export class Player {
   }
 
   /**
-   * Prestige Reset + Realm Mastery: resets upgrades cleanly to Lv.0 so every
-   * biome is a fresh build-crafting challenge, grants +1 permanent Max HP (cap 8)
-   * and +1 Realm Mastery stack (+10% fire rate & +6% move speed per cleared realm).
+   * Sprint 3 Cross-Realm Carryover + Realm Mastery:
+   * Retains your top 3 universal upgrades (each capped at Lv.2) plus ALL
+   * collected Passive Relics, adds +1 permanent Max HP (cap 9) and +1 Realm
+   * Mastery stack (+10% fire rate, +6% speed, +15% damage per cleared realm).
    */
   public carryOverRankAndSwapBiome(config: BiomeConfig): void {
+    const carried = computeCarriedUpgrades(this.upgrades);
     this.realmMasteryStacks += 1;
-    this.maxHp = Math.min(8, PLAYER_BASE_MAX_HP + this.realmMasteryStacks);
+    const relicHpDelta =
+      (this.relics.has('aegisCrest') ? 1 : 0) -
+      (this.relics.has('glassSunstone') ? 1 : 0);
+    this.maxHp = Math.max(
+      2,
+      Math.min(8, PLAYER_BASE_MAX_HP + this.realmMasteryStacks) + relicHpDelta,
+    );
     this.hp = this.maxHp;
     this.position.set(0, 0, 0);
     this.group.position.set(0, 0, 0);
@@ -822,7 +838,17 @@ export class Player {
     this.novaAnimTimer = 0;
     this.novaRing.visible = false;
     this.targetReticle.visible = false;
-    this.upgrades = createEmptyUpgradeLevels();
+
+    const nextUpgrades = createEmptyUpgradeLevels();
+    for (const item of carried) {
+      nextUpgrades[item.id] = item.level;
+    }
+    this.upgrades = nextUpgrades;
+    if (this.upgrades.vitality > 0) {
+      this.maxHp += this.upgrades.vitality;
+      this.hp = this.maxHp;
+    }
+
     this.characterPivot.visible = true;
     this.characterPivot.rotation.set(0, 0, 0);
     this.dustSpawnTimer = 0;
@@ -846,6 +872,7 @@ export class Player {
     this.chakramsEvolvedVisual = false;
 
     this.realmMasteryStacks = 0;
+    this.relics.clear();
     this.maxHp = PLAYER_BASE_MAX_HP;
     this.hp = this.maxHp;
     this.invulnTimer = 0;
@@ -881,6 +908,27 @@ export class Player {
     this.clearWhirlpoolMines();
     this.syncShieldOrbs();
     this.updateDefenseVisuals(0);
+  }
+
+  public addRelic(id: RelicId): void {
+    if (this.relics.has(id)) return;
+    this.relics.add(id);
+    this.triggerPop(1.26);
+    if (id === 'glassSunstone') {
+      this.maxHp = Math.max(2, this.maxHp - 1);
+      this.hp = Math.min(this.hp, this.maxHp);
+    } else if (id === 'aegisCrest') {
+      this.maxHp += 1;
+      this.hp = this.maxHp;
+    }
+  }
+
+  public hasRelic(id: RelicId): boolean {
+    return this.relics.has(id);
+  }
+
+  public getRelics(): RelicId[] {
+    return Array.from(this.relics);
   }
 
   public applyUpgrade(id: UpgradeId): void {
@@ -930,10 +978,16 @@ export class Player {
     return this.upgrades.orbitShield >= 2 && this.upgrades.sunstoneNova >= 2;
   }
 
+  public hasBiomeApex(): boolean {
+    const [a, b] = BIOME_SIGNATURE_PAIRS[this.biomeConfig.id];
+    return this.upgrades[a] >= 2 && this.upgrades[b] >= 2;
+  }
+
   public getEvolutions(): WeaponEvolutions {
     return {
       solarRain: this.hasSolarRain(),
       blazingChakrams: this.hasBlazingChakrams(),
+      biomeApex: this.hasBiomeApex(),
     };
   }
 
@@ -972,31 +1026,49 @@ export class Player {
     if (feverActive) {
       rateMult *= FEVER_FIRE_MULTIPLIER;
     }
+    if (this.relics.has('twinQuiver')) {
+      rateMult *= 0.86;
+    }
+    if (this.dashFireBoostTimer > 0) {
+      rateMult *= 1.25;
+    }
     const base = PLAYER_BASE_FIRE_INTERVAL / rateMult;
     return beaconBoost ? base / BEACON_FIRE_MULTIPLIER : base;
   }
 
   public getProjectileCount(): number {
-    return 1 + this.upgrades.multiShot;
+    const relicBonus = this.relics.has('twinQuiver') ? 1 : 0;
+    const broadsideBonus =
+      this.biomeConfig.attackStyle === 'shipBroadsides'
+        ? this.upgrades.waterworldBroadside
+        : 0;
+    return 1 + this.upgrades.multiShot + relicBonus + broadsideBonus;
   }
 
   public getPierceCount(): number {
     return this.upgrades.piercing;
   }
 
-  /** Multiplier applied to every source of player damage (Power + Realm Mastery + Zone). */
+  /** Multiplier applied to every source of player damage (Power + Mastery + Relics + Zone). */
   public getDamageMultiplier(zoneDamageMult = 1): number {
+    const glassMult = this.relics.has('glassSunstone') ? 1.45 : 1;
+    const apexMult = this.hasBiomeApex() ? 1.15 : 1;
     return (
       (1 + this.upgrades.power * POWER_DAMAGE_PER_LEVEL) *
       (1 + this.realmMasteryStacks * MASTERY_DAMAGE_PER_STACK) *
+      glassMult *
+      apexMult *
       zoneDamageMult
     );
   }
 
   public getCritChance(): number {
+    const relicBonus = this.relics.has('glassSunstone') ? 0.12 : 0;
     return Math.min(
-      0.6,
-      BASE_CRIT_CHANCE + this.upgrades.critChance * CRIT_CHANCE_PER_LEVEL,
+      0.75,
+      BASE_CRIT_CHANCE +
+        this.upgrades.critChance * CRIT_CHANCE_PER_LEVEL +
+        relicBonus,
     );
   }
 
@@ -1011,10 +1083,12 @@ export class Player {
   }
 
   public getDashCooldown(): number {
+    const relicMult = this.relics.has('chronoCompass') ? 0.7 : 1;
     return Math.max(
-      DASH_MIN_COOLDOWN,
+      DASH_MIN_COOLDOWN * relicMult,
       DASH_BASE_COOLDOWN *
-        (1 - this.upgrades.moveSpeed * DASH_COOLDOWN_PER_MOVE_LEVEL),
+        (1 - this.upgrades.moveSpeed * DASH_COOLDOWN_PER_MOVE_LEVEL) *
+        relicMult,
     );
   }
 
@@ -1030,6 +1104,17 @@ export class Player {
   /** True while dash i-frames are active: enemies and shots pass through. */
   public isDashInvulnerable(): boolean {
     return this.dashIFrameTimer > 0;
+  }
+
+  public getDashDirection(): { x: number; z: number } {
+    return { x: this.dashDirX, z: this.dashDirZ };
+  }
+
+  /** Consumes a one-shot flag set on the frame a dash finishes (for Cinder Greaves). */
+  public consumeDashArrival(): boolean {
+    if (!this.dashArrived) return false;
+    this.dashArrived = false;
+    return true;
   }
 
   /**
@@ -1052,6 +1137,10 @@ export class Player {
     this.dashIFrameTimer = DASH_IFRAME_DURATION;
     this.dashCooldownTimer = this.getDashCooldown();
     this.dashTrailTimer = 0;
+    this.dashArrived = false;
+    if (this.relics.has('chronoCompass')) {
+      this.dashFireBoostTimer = 2.2;
+    }
     this.facingAngle = Math.atan2(this.dashDirX, this.dashDirZ);
     this.triggerPop(1.16);
     return true;
@@ -1062,6 +1151,8 @@ export class Player {
     this.dashCooldownTimer = 0;
     this.dashIFrameTimer = 0;
     this.dashTrailTimer = 0;
+    this.dashFireBoostTimer = 0;
+    this.dashArrived = false;
   }
 
   /** Short-lived biome-accent afterimage puff left along the dash path. */
@@ -1089,7 +1180,8 @@ export class Player {
   }
 
   public getMagnetRadius(): number {
-    return 3.9 * (1 + this.upgrades.magnet * 0.45);
+    const relicMult = this.relics.has('stormMagnet') ? 1.75 : 1;
+    return 3.9 * (1 + this.upgrades.magnet * 0.45) * relicMult;
   }
 
   public getMagnetPullSpeed(): number {
@@ -1331,6 +1423,14 @@ export class Player {
    * Pirate Ship, gently pulls nearby sea foes toward the vortex, and detonates
    * on contact or expiry.
    */
+  /** Drops an immediate bonus Whirlpool Mine behind the hull (Waterworld Riptide Wake). */
+  public dropBonusWhirlpoolMine(): void {
+    if (this.biomeConfig.defenseStyle !== 'whirlpoolMines') return;
+    if (this.whirlpoolMines.length < 7) {
+      this.spawnWhirlpoolMine();
+    }
+  }
+
   public updateWhirlpoolMines(
     dt: number,
     enemies: Array<{
@@ -1362,7 +1462,8 @@ export class Player {
 
     const evolved = this.hasBlazingChakrams();
     const blastRadius = evolved ? 5.6 : 4.2;
-    const blastDamage = evolved ? 4 : 2;
+    const tideMult = 1 + this.upgrades.waterworldTide * 0.25;
+    const blastDamage = (evolved ? 4 : 2) * tideMult;
     const pullRadius = evolved ? 5.8 : 4.6;
     const pullRadiusSq = pullRadius * pullRadius;
 
@@ -1479,7 +1580,8 @@ export class Player {
       return false;
     }
     this.hp = Math.max(0, this.hp - amount);
-    this.invulnTimer = PLAYER_INVULN_DURATION;
+    const crestBonus = this.relics.has('aegisCrest') ? 0.45 : 0;
+    this.invulnTimer = PLAYER_INVULN_DURATION + crestBonus;
     this.hitFlashTimer = 0.18;
     this.triggerPop(1.28);
     return true;
@@ -1506,6 +1608,9 @@ export class Player {
   ): void {
     if (this.speedSurgeTimer > 0) {
       this.speedSurgeTimer = Math.max(0, this.speedSurgeTimer - dt);
+    }
+    if (this.dashFireBoostTimer > 0) {
+      this.dashFireBoostTimer = Math.max(0, this.dashFireBoostTimer - dt);
     }
 
     // Recharge Frost Aegis / Ironclad Hull Plating
@@ -1557,6 +1662,9 @@ export class Player {
     if (this.dashTimer > 0) {
       // Dash burst overrides steering; exit at cruising speed for a crisp stop
       this.dashTimer = Math.max(0, this.dashTimer - dt);
+      if (this.dashTimer <= 0) {
+        this.dashArrived = true;
+      }
       const dashSpeed = this.dashTimer > 0 ? DASH_SPEED : maxSpeed;
       this.vx = this.dashDirX * dashSpeed;
       this.vz = this.dashDirZ * dashSpeed;

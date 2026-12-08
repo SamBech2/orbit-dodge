@@ -247,14 +247,14 @@
         </div>
       </div>
 
-      <!-- Level-up 3-Card Upgrade Modal -->
+      <!-- Level-up / Relic Draft 3-Card Modal -->
       <div id="upgrade-modal" class="overlay hidden">
         <div class="panel modal-panel">
-          <p class="eyebrow">LEVEL UP</p>
-          <h2 class="modal-title">Choose an Upgrade</h2>
+          <p id="upgrade-modal-eyebrow" class="eyebrow">LEVEL UP</p>
+          <h2 id="upgrade-modal-title" class="modal-title">Choose an Upgrade</h2>
           <div id="modal-build-summary" class="modal-build-summary"></div>
           <div id="upgrade-cards" class="upgrade-cards"></div>
-          <div class="upgrade-actions">
+          <div id="upgrade-actions-row" class="upgrade-actions">
             <button id="reroll-btn" type="button" class="secondary-btn reroll-btn">
               ↻ Reroll (2)
             </button>
@@ -274,10 +274,11 @@
               <strong id="biome-clear-score" class="summary-value">0</strong>
             </div>
             <div class="summary-item">
-              <span class="summary-label">Prestige Bonus</span>
+              <span class="summary-label">Carryover &amp; Mastery</span>
               <strong id="biome-clear-level" class="summary-value">+1 HP • +10%</strong>
             </div>
           </div>
+          <div id="biome-clear-carryover" class="modal-build-summary"></div>
           <div id="next-biome-preview" class="next-biome-preview">
             <p class="next-biome-eyebrow">NEXT REALM AHEAD</p>
             <div class="next-biome-head">

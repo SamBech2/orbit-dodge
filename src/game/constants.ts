@@ -161,6 +161,18 @@ export function createEmptyUpgradeLevels(): UpgradeLevels {
     sunstoneNova: 0,
     power: 0,
     critChance: 0,
+    desertMirage: 0,
+    desertSunburn: 0,
+    tundraShatter: 0,
+    tundraFrostbite: 0,
+    rainforestContagion: 0,
+    rainforestThorns: 0,
+    alpineOverload: 0,
+    alpineGale: 0,
+    volcanicTrail: 0,
+    volcanicEruption: 0,
+    waterworldBroadside: 0,
+    waterworldTide: 0,
   };
 }
 

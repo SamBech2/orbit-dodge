@@ -192,6 +192,7 @@ export class SunstoneBeacon {
     playerZ: number,
     dt: number,
     maxSafeRadius = ARENA_RADIUS,
+    chargeRateMult = 1,
   ): BeaconUpdateResult {
     // Update shockwave animation even if beacon expires
     if (this.shockwaveTimer > 0) {
@@ -229,7 +230,10 @@ export class SunstoneBeacon {
     let justCharged = false;
 
     if (inside && !this.triggered) {
-      this.charge = Math.min(1, this.charge + dt / BEACON_CHARGE_TIME);
+      this.charge = Math.min(
+        1,
+        this.charge + (dt * chargeRateMult) / BEACON_CHARGE_TIME,
+      );
       if (this.charge >= 1) {
         this.triggered = true;
         justCharged = true;

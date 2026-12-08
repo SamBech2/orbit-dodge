@@ -63,7 +63,22 @@ export type ShowcaseCharacterId = 'hero' | EnemyKind;
 /** Elite enemy modifiers rolled onto regular spawns from Wave 4 onward. */
 export type EliteAffix = 'hasted' | 'armored' | 'volatile' | 'splitting';
 
-export type UpgradeId =
+/** Biome-exclusive signature upgrades (2 per biome, max Lv.3 each). */
+export type BiomeUpgradeId =
+  | 'desertMirage'
+  | 'desertSunburn'
+  | 'tundraShatter'
+  | 'tundraFrostbite'
+  | 'rainforestContagion'
+  | 'rainforestThorns'
+  | 'alpineOverload'
+  | 'alpineGale'
+  | 'volcanicTrail'
+  | 'volcanicEruption'
+  | 'waterworldBroadside'
+  | 'waterworldTide';
+
+export type UniversalUpgradeId =
   | 'fireRate'
   | 'moveSpeed'
   | 'multiShot'
@@ -75,7 +90,31 @@ export type UpgradeId =
   | 'power'
   | 'critChance';
 
+export type UpgradeId = UniversalUpgradeId | BiomeUpgradeId;
+
 export type UpgradeRarity = 'common' | 'rare' | 'epic';
+
+/** Run-wide passive relics kept across all 6 realms. */
+export type RelicId =
+  | 'cinderGreaves'
+  | 'glassSunstone'
+  | 'twinQuiver'
+  | 'vampiricScarab'
+  | 'chronoCompass'
+  | 'beaconHeart'
+  | 'executionerSeal'
+  | 'stormMagnet'
+  | 'aegisCrest'
+  | 'volatileSigil';
+
+export interface RelicOption {
+  id: RelicId;
+  name: string;
+  icon: string;
+  accent: string;
+  tags: string[];
+  description: string;
+}
 
 /** Remaining per-realm level-up modal actions. */
 export interface UpgradeModalActions {
@@ -92,6 +131,8 @@ export interface UpgradeOption {
   rarity: UpgradeRarity;
   level: number;
   maxLevel: number;
+  /** Non-null when this card is a biome-exclusive signature upgrade. */
+  biomeTag?: string;
 }
 
 export interface CharacterShowcaseEntry {
@@ -143,18 +184,7 @@ export interface SpawnGate {
   angle: number;
 }
 
-export interface UpgradeLevels {
-  fireRate: number;
-  moveSpeed: number;
-  multiShot: number;
-  orbitShield: number;
-  piercing: number;
-  magnet: number;
-  vitality: number;
-  sunstoneNova: number;
-  power: number;
-  critChance: number;
-}
+export type UpgradeLevels = Record<UpgradeId, number>;
 
 export interface ScreenPoint {
   x: number;
@@ -166,6 +196,7 @@ export interface ScreenPoint {
 export interface WeaponEvolutions {
   solarRain: boolean;
   blazingChakrams: boolean;
+  biomeApex: boolean;
 }
 
 export interface HudSnapshot {
@@ -193,6 +224,7 @@ export interface HudSnapshot {
   evolutions: WeaponEvolutions;
   muted: boolean;
   upgrades: UpgradeLevels;
+  relics: RelicId[];
   biomeId: BiomeId;
   biomeName: string;
   biomeAccent: string;
