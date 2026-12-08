@@ -94,3 +94,23 @@ Players can choose their starting realm live on the Start Screen across a respon
 5. **Prestige Reset + Realm Mastery Progression Balance:**
    - Advancing through a Realm Portal resets upgrades cleanly to Lv. 0 so every biome is a fresh build-crafting challenge while retaining **Cumulative Score**, **+1 permanent Max HP** per cleared realm (capped at `8`), and **+10% Realm Mastery** (+10% fire rate & +6% move speed per cleared realm). Enemy difficulty scales steeply across realms (**+45% HP**, **+8% speed**, tighter spawn pacing), with tightened Beacon (`1.65×`) and Fever (`1.22×`) multipliers.
 
+
+## v12 Sprint 1 — Combat Feel (`feat/v12-combat-feel`)
+
+Tuning for all of the following lives in `src/game/constants.ts` (section *Sprint 1: Combat Feel tuning*).
+
+1. **Dash / Roll with i-frames (`src/game/input.ts`, `src/entities/player.ts`):**
+   - **Space / Shift / J** on desktop, or the round **»** button at the bottom-right on touch screens.
+   - 0.17 s burst at speed 31 (about 5 units), then you leave the dash at normal cruising speed. You're invulnerable for **0.3 s**, so enemy bodies and shots pass straight through. Dashing toward or away from a threat at the last moment is a real skill.
+   - Base cooldown 2.1 s. Each **Move Speed** level cuts it by 7%, down to a floor of 1.15 s. The HUD button fills as it recharges and glows when ready. The dash leaves an afterimage trail in the biome's accent color and plays a synthesized whoosh.
+2. **Damage that keeps up with enemies:**
+   - New **Sunfire Might** upgrade (common, 5 levels): **+20% to all damage** (projectiles, splash, chain lightning, venom, shields, novas, shockwaves).
+   - New **Keen Eye** upgrade (rare, 4 levels): **+9% crit chance** per level on top of a 5% base. Crits do **2× damage** and 1.5× knockback, and show a pink **CRIT!** pop-up.
+   - **Realm Mastery** now also gives **+15% damage** per cleared realm. This covers the +45% enemy HP per realm, which projectiles stuck at 1 damage couldn't keep up with.
+3. **Rarity that changes odds, plus Reroll and Banish (`src/game/engine.ts`, `src/ui/hud.ts`):**
+   - Cards are drawn by weighted sampling without repeats. Relative weights are Common 1.0, Rare 0.62, Epic 0.34. Rare and Epic weights grow +2.5% per player level (capped at 2×).
+   - Each realm grants **2 Rerolls** (button or **R**) and **1 Banish** (the ✕ on a card). A banished upgrade can't appear again for the rest of that realm, and the empty slot is refilled straight away. Charges reset with the Prestige Reset.
+4. **Elite enemies (`src/entities/enemies.ts`):**
+   - From **Wave 4**, normal spawns can roll an affix. The chance starts at 7%, adds 1.2% per wave and 2% per cleared realm, and is capped at 20%. Elites are 16% larger, have a pulsing ground ring and an HP bar in the affix color, and show a labelled pop-up when they spawn.
+   - **Hasted:** ×1.45 speed, ×1.6 HP. **Armored:** ×2.6 HP, takes only 35% knockback. **Volatile:** ×1.8 HP; on death it leaves a **0.8 s fuse ring** and then explodes (radius 3.8), hurting the player *and* nearby enemies. **Splitting:** ×1.7 HP; on death it splits into two smaller, weaker copies.
+   - Rewards: ×2.5 score and XP, plus a burst of 3 gold shards and an **ELITE SLAIN!** pop-up.

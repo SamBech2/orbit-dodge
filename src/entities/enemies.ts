@@ -9,11 +9,15 @@ import {
 } from '../game/collision';
 import {
   ARENA_RADIUS,
+  ELITE_AFFIXES,
+  ELITE_REWARD_MULTIPLIER,
   ENEMY_CONFIGS,
   PALETTE,
   SAFE_SPAWN_DISTANCE,
+  VOLATILE_BLAST_RADIUS,
+  VOLATILE_FUSE_SECONDS,
 } from '../game/constants';
-import type { BiomeId, EnemyKind } from '../game/types';
+import type { BiomeId, EliteAffix, EnemyKind } from '../game/types';
 import { buildEnemyRigForBiome, type CharacterRig } from './models';
 
 function lerpAngle(from: number, to: number, alpha: number): number {
@@ -29,6 +33,32 @@ export interface EnemyUpdateCallbacks {
   onWarlordSlam?: (x: number, z: number, radius: number) => void;
   onWarlordSummon?: (x: number, z: number) => void;
   onVenomTick?: (enemy: EnemyEntity, damage: number) => void;
+  onEliteMaterialize?: (x: number, z: number, affix: EliteAffix) => void;
+  onVolatileDetonate?: (x: number, z: number, radius: number) => void;
+}
+
+/** Emitted when an elite dies so the engine can grant bonus rewards. */
+export interface EliteKillEvent {
+  x: number;
+  z: number;
+  affix: EliteAffix;
+}
+
+interface VolatileBlast {
+  x: number;
+  z: number;
+  timer: number;
+  duration: number;
+  radius: number;
+  ring: THREE.Mesh;
+  fill: THREE.Mesh;
+}
+
+interface PendingSplit {
+  kind: EnemyKind;
+  wave: number;
+  x: number;
+  z: number;
 }
 
 export interface EnemyEntity {
@@ -79,6 +109,10 @@ export interface EnemyEntity {
   hpBarGroup: THREE.Group | null;
   hpBarFill: THREE.Mesh | null;
   hpBarHeight: number;
+  // Elite affix state
+  elite: EliteAffix | null;
+  eliteAura: THREE.Mesh | null;
+  sizeScale: number;
 }
 
 export interface EnemyProjectile {
@@ -100,6 +134,7 @@ interface PendingSpawn {
   duration: number;
   isBoss: boolean;
   isRealmBoss: boolean;
+  elite: EliteAffix | null;
   runeMesh: THREE.Mesh;
   runeMat: THREE.MeshBasicMaterial;
   outerSeal: THREE.Mesh;
@@ -160,6 +195,9 @@ export class EnemyManager {
   private readonly pendingSpawns: PendingSpawn[] = [];
   private readonly particles: BurstParticle[] = [];
   private readonly impactRings: ImpactRing[] = [];
+  private readonly volatileBlasts: VolatileBlast[] = [];
+  private readonly pendingSplits: PendingSplit[] = [];
+  private readonly eliteKills: EliteKillEvent[] = [];
   private nextId = 1;
 
   constructor(scene: THREE.Scene) {
@@ -260,6 +298,19 @@ export class EnemyManager {
       r.material.dispose();
     }
     this.impactRings.length = 0;
+
+    for (const blast of this.volatileBlasts) {
+      this.cleanupVolatileBlast(blast);
+    }
+    this.volatileBlasts.length = 0;
+    this.pendingSplits.length = 0;
+    this.eliteKills.length = 0;
+  }
+
+  /** Returns and clears elite deaths recorded since the last call. */
+  public drainEliteKills(): EliteKillEvent[] {
+    if (this.eliteKills.length === 0) return [];
+    return this.eliteKills.splice(0, this.eliteKills.length);
   }
 
   public getActiveAndPendingCount(): number {
@@ -354,6 +405,7 @@ export class EnemyManager {
     mode: 'gate' | 'ring',
     onGatePulse?: (gateIndex: number, duration: number) => void,
     isRealmBoss = false,
+    elite: EliteAffix | null = null,
   ): void {
     const packSize = !isRealmBoss && kind === 'jackal' ? (wave >= 3 ? 3 : 2) : 1;
     const isBoss = kind === 'warlord' || isRealmBoss;
@@ -413,7 +465,9 @@ export class EnemyManager {
     const runeTex = getRuneCircleTexture();
     const color = isBoss
       ? 0xff5a6e
-      : kind === 'viper'
+      : elite
+        ? ELITE_AFFIXES[elite].color
+        : kind === 'viper'
         ? 0x4fd1c5
         : PALETTE.spawnWarning;
     const baseScale = isRealmBoss
@@ -489,6 +543,7 @@ export class EnemyManager {
         duration: duration + i * 0.09,
         isBoss,
         isRealmBoss,
+        elite: i === 0 ? elite : null,
         runeMesh,
         runeMat,
         outerSeal,
@@ -516,8 +571,9 @@ export class EnemyManager {
           : enemy.kind === 'scorpion'
             ? 0.55
             : 1;
-    enemy.vx += knockbackX * kbResist;
-    enemy.vz += knockbackZ * kbResist;
+    const eliteResist = enemy.elite === 'armored' ? 0.35 : 1;
+    enemy.vx += knockbackX * kbResist * eliteResist;
+    enemy.vz += knockbackZ * kbResist * eliteResist;
 
     if (enemy.hpBarGroup && enemy.hpBarFill) {
       enemy.hpBarGroup.visible = true;
@@ -545,10 +601,84 @@ export class EnemyManager {
           enemy.kind === 'warlord' ? 5.2 : 2.5,
         );
       }
+      if (enemy.elite) {
+        this.handleEliteDeath(enemy);
+      }
       this.removeEnemy(enemy);
       return true;
     }
     return false;
+  }
+
+  private handleEliteDeath(enemy: EnemyEntity): void {
+    const affix = enemy.elite;
+    if (!affix) return;
+    this.eliteKills.push({ x: enemy.x, z: enemy.z, affix });
+    this.spawnImpactRing(enemy.x, enemy.z, ELITE_AFFIXES[affix].color, 3.2);
+
+    if (affix === 'volatile') {
+      this.armVolatileBlast(enemy.x, enemy.z);
+    } else if (affix === 'splitting') {
+      // Deferred to the next update so callers iterating enemies stay safe
+      const tangentX = -Math.sin(enemy.facingAngle);
+      const tangentZ = Math.cos(enemy.facingAngle);
+      for (const side of [-1, 1]) {
+        this.pendingSplits.push({
+          kind: enemy.kind,
+          wave: 1,
+          x: enemy.x + tangentX * side * (enemy.radius + 0.5),
+          z: enemy.z + tangentZ * side * (enemy.radius + 0.5),
+        });
+      }
+    }
+  }
+
+  private armVolatileBlast(x: number, z: number): void {
+    const color = ELITE_AFFIXES.volatile.color;
+    const ringMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.slamRingGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.09, z);
+    ring.scale.setScalar(VOLATILE_BLAST_RADIUS);
+    this.scene.add(ring);
+
+    const fillMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const fill = new THREE.Mesh(this.slamFillGeo, fillMat);
+    fill.rotation.x = -Math.PI / 2;
+    fill.position.set(x, 0.08, z);
+    fill.scale.setScalar(0.1);
+    this.scene.add(fill);
+
+    this.volatileBlasts.push({
+      x,
+      z,
+      timer: VOLATILE_FUSE_SECONDS,
+      duration: VOLATILE_FUSE_SECONDS,
+      radius: VOLATILE_BLAST_RADIUS,
+      ring,
+      fill,
+    });
+  }
+
+  private cleanupVolatileBlast(blast: VolatileBlast): void {
+    this.scene.remove(blast.ring);
+    this.scene.remove(blast.fill);
+    (blast.ring.material as THREE.Material).dispose();
+    (blast.fill.material as THREE.Material).dispose();
   }
 
   public spawnImpactRing(
@@ -746,6 +876,7 @@ export class EnemyManager {
         duration: dur,
         isBoss: false,
         isRealmBoss: false,
+        elite: null,
         runeMesh,
         runeMat,
         outerSeal,
@@ -764,6 +895,32 @@ export class EnemyManager {
     cameraQuat?: THREE.Quaternion,
     callbacks?: EnemyUpdateCallbacks,
   ): void {
+    // 0. Materialize deferred Splitting-elite offspring
+    if (this.pendingSplits.length > 0) {
+      const splits = this.pendingSplits.splice(0, this.pendingSplits.length);
+      for (const split of splits) {
+        this.spawnImpactRing(split.x, split.z, ELITE_AFFIXES.splitting.color, 1.6);
+        this.materializeEnemy(split.kind, split.wave, split.x, split.z, false, null, 0.72, 0.5);
+      }
+    }
+
+    // 0b. Tick Volatile-elite death fuses and detonate
+    for (let i = this.volatileBlasts.length - 1; i >= 0; i--) {
+      const blast = this.volatileBlasts[i];
+      blast.timer -= dt;
+      const progress = Math.min(1, 1 - blast.timer / blast.duration);
+      blast.fill.scale.setScalar(Math.max(0.1, blast.radius * progress));
+      const ringMat = blast.ring.material as THREE.MeshBasicMaterial;
+      ringMat.opacity = 0.55 + Math.sin(progress * Math.PI * 8) * 0.35;
+      if (blast.timer <= 0) {
+        this.cleanupVolatileBlast(blast);
+        this.volatileBlasts.splice(i, 1);
+        this.spawnImpactRing(blast.x, blast.z, ELITE_AFFIXES.volatile.color, blast.radius + 0.8);
+        this.spawnDeathBurst(blast.x, blast.z, ELITE_AFFIXES.volatile.color, 12);
+        callbacks?.onVolatileDetonate?.(blast.x, blast.z, blast.radius);
+      }
+    }
+
     // 1. Update dramatic telegraphed summoning circles & beams
     for (let i = this.pendingSpawns.length - 1; i >= 0; i--) {
       const p = this.pendingSpawns[i];
@@ -800,9 +957,12 @@ export class EnemyManager {
           p.isBoss ? PALETTE.goldPickup : PALETTE.spawnWarning,
           p.isBoss ? 5.6 : 2.1,
         );
-        this.materializeEnemy(p.kind, p.wave, p.x, p.z, p.isRealmBoss);
+        this.materializeEnemy(p.kind, p.wave, p.x, p.z, p.isRealmBoss, p.elite);
         if (p.isBoss) {
           callbacks?.onBossMaterialize?.();
+        }
+        if (p.elite) {
+          callbacks?.onEliteMaterialize?.(p.x, p.z, p.elite);
         }
       }
     }
@@ -1107,7 +1267,15 @@ export class EnemyManager {
       }
 
       e.popScale += (1 - e.popScale) * Math.min(1, dt * 14);
-      e.rig.root.scale.setScalar(e.popScale);
+      e.rig.root.scale.setScalar(e.popScale * e.sizeScale);
+
+      // Pulsing elite affix aura ring
+      if (e.eliteAura) {
+        e.eliteAura.position.set(e.x, 0.075, e.z);
+        e.eliteAura.rotation.z += dt * 2.4;
+        const pulse = 1 + Math.sin(e.behaviorPhase * 6) * 0.08;
+        e.eliteAura.scale.setScalar(e.radius * 1.75 * pulse);
+      }
 
       if (e.hitFlashTimer > 0) {
         e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
@@ -1213,8 +1381,13 @@ export class EnemyManager {
     x: number,
     z: number,
     isRealmBoss = false,
+    elite: EliteAffix | null = null,
+    sizeScale = 1,
+    hpMult = 1,
   ): void {
     const cfg = ENEMY_CONFIGS[kind];
+    const eliteMeta = elite ? ELITE_AFFIXES[elite] : null;
+    const finalSizeScale = sizeScale * (eliteMeta ? 1.16 : 1);
     const rig = buildEnemyRigForBiome(this.biomeId, kind);
     rig.root.position.set(x, 0, z);
     this.scene.add(rig.root);
@@ -1298,7 +1471,8 @@ export class EnemyManager {
       kind === 'scorpion' ||
       kind === 'juggernaut' ||
       kind === 'warlord' ||
-      isRealmBoss
+      isRealmBoss ||
+      eliteMeta
     ) {
       hpBarGroup = new THREE.Group();
       const bg = new THREE.Mesh(this.hpBgGeo, this.hpBgMat);
@@ -1309,7 +1483,9 @@ export class EnemyManager {
           ? 0x6ef5ff
           : kind === 'warlord'
             ? PALETTE.goldPickup
-            : PALETTE.player,
+            : eliteMeta
+              ? eliteMeta.color
+              : PALETTE.player,
         depthTest: false,
       });
       hpBarFill = new THREE.Mesh(this.hpFillGeo, fillMat);
@@ -1322,8 +1498,8 @@ export class EnemyManager {
       } else if (kind === 'warlord') {
         hpBarGroup.scale.setScalar(1.45);
       }
-      hpBarGroup.position.set(x, hpBarHeight, z);
-      hpBarGroup.visible = kind === 'warlord' || isRealmBoss;
+      hpBarGroup.position.set(x, hpBarHeight * finalSizeScale, z);
+      hpBarGroup.visible = kind === 'warlord' || isRealmBoss || eliteMeta !== null;
       this.scene.add(hpBarGroup);
     }
 
@@ -1333,7 +1509,28 @@ export class EnemyManager {
       (isRealmBoss ? 1.65 : 1);
     const speedScale =
       (1 + Math.min(wave - 1, 12) * 0.038) * this.biomeSpeedScale;
-    const maxHp = Math.max(1, Math.round(cfg.hp * hpScale));
+    const maxHp = Math.max(
+      1,
+      Math.round(cfg.hp * hpScale * hpMult * (eliteMeta ? eliteMeta.hpMult : 1)),
+    );
+    const rewardMult = eliteMeta ? ELITE_REWARD_MULTIPLIER : hpMult < 1 ? 0.5 : 1;
+
+    let eliteAura: THREE.Mesh | null = null;
+    if (eliteMeta) {
+      const auraMat = new THREE.MeshBasicMaterial({
+        color: eliteMeta.color,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      eliteAura = new THREE.Mesh(this.chillRingGeo, auraMat);
+      eliteAura.rotation.x = -Math.PI / 2;
+      eliteAura.position.set(x, 0.075, z);
+      eliteAura.scale.setScalar(cfg.radius * finalSizeScale * 1.75);
+      this.scene.add(eliteAura);
+    }
 
     this.enemies.push({
       id: this.nextId++,
@@ -1344,12 +1541,17 @@ export class EnemyManager {
       vx: 0,
       vz: 0,
       facingAngle: 0,
-      radius: cfg.radius,
-      speed: cfg.speed * speedScale,
+      radius: cfg.radius * finalSizeScale,
+      speed: cfg.speed * speedScale * (eliteMeta ? eliteMeta.speedMult : 1),
       hp: maxHp,
       maxHp,
-      score: isRealmBoss ? Math.round(cfg.score * 1.5) : cfg.score,
-      xp: isRealmBoss ? Math.round(cfg.xp * 1.4) : cfg.xp,
+      score: Math.round(
+        (isRealmBoss ? cfg.score * 1.5 : cfg.score) * rewardMult,
+      ),
+      xp: Math.max(
+        1,
+        Math.round((isRealmBoss ? cfg.xp * 1.4 : cfg.xp) * rewardMult),
+      ),
       baseColor: cfg.color,
       isRealmBoss,
       chillTimer: 0,
@@ -1384,7 +1586,10 @@ export class EnemyManager {
       summonTriggered: false,
       hpBarGroup,
       hpBarFill,
-      hpBarHeight,
+      hpBarHeight: hpBarHeight * finalSizeScale,
+      elite,
+      eliteAura,
+      sizeScale: finalSizeScale,
     });
   }
 
@@ -1514,6 +1719,10 @@ export class EnemyManager {
     }
     if (enemy.venomRing) {
       this.scene.remove(enemy.venomRing);
+    }
+    if (enemy.eliteAura) {
+      this.scene.remove(enemy.eliteAura);
+      (enemy.eliteAura.material as THREE.Material).dispose();
     }
     if (enemy.aimLine) {
       this.scene.remove(enemy.aimLine);

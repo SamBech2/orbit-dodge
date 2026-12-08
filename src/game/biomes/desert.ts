@@ -69,7 +69,7 @@ export const DESERT_BIOME: BiomeConfig = {
     },
     moveSpeed: {
       title: 'Faster Move Speed',
-      description: '+14% stride speed for sharper dune kiting and dodges.',
+      description: '+14% stride speed for sharper dune kiting and dodges; −7% dash cooldown.',
       icon: '➤',
     },
     magnet: {

@@ -116,6 +116,18 @@
         </div>
 
         <div id="wave-toast" class="wave-toast hidden">WAVE 1</div>
+
+        <!-- Dash / roll button + cooldown (Space / Shift on desktop) -->
+        <button
+          id="dash-btn"
+          type="button"
+          class="dash-btn ready"
+          aria-label="Dash"
+        >
+          <span id="dash-fill" class="dash-fill" aria-hidden="true"></span>
+          <span class="dash-icon" aria-hidden="true">»</span>
+          <span class="dash-key" aria-hidden="true">SPACE</span>
+        </button>
       </div>
 
       <!-- Start Screen -->
@@ -131,8 +143,11 @@
           <div class="controls-hint">
             <span><strong>Mobile:</strong> Drag anywhere to move</span>
             <span
-              ><strong>Desktop:</strong> WASD / Arrows • Auto-aim • P to
-              pause</span
+              ><strong>Mobile:</strong> Tap the » button to dash</span
+            >
+            <span
+              ><strong>Desktop:</strong> WASD / Arrows • Space / Shift to dash •
+              Auto-aim • P to pause</span
             >
           </div>
           <div
@@ -236,6 +251,12 @@
           <h2 class="modal-title">Choose an Upgrade</h2>
           <div id="modal-build-summary" class="modal-build-summary"></div>
           <div id="upgrade-cards" class="upgrade-cards"></div>
+          <div class="upgrade-actions">
+            <button id="reroll-btn" type="button" class="secondary-btn reroll-btn">
+              ↻ Reroll (2)
+            </button>
+            <span id="banish-hint" class="banish-hint"></span>
+          </div>
         </div>
       </div>
 

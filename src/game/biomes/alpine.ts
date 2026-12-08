@@ -152,7 +152,7 @@ export const ALPINE_BIOME: BiomeConfig = {
     },
     moveSpeed: {
       title: 'Tailwind Dash',
-      description: '+14% summit stride speed carried by mountain updrafts.',
+      description: '+14% summit stride speed carried by mountain updrafts; −7% dash cooldown.',
       icon: '➤',
     },
     magnet: {

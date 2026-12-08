@@ -2,6 +2,7 @@ import type { InputVector } from './types';
 
 const JOYSTICK_MAX_RADIUS = 52;
 const JOYSTICK_DEADZONE = 3;
+const DASH_KEYS = new Set<string>(['Space', 'ShiftLeft', 'ShiftRight', 'KeyJ']);
 
 export class InputController {
   private readonly keys = new Set<string>();
@@ -16,6 +17,7 @@ export class InputController {
   private touchX = 0;
   private touchZ = 0;
   private enabled = false;
+  private dashQueued = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -68,12 +70,29 @@ export class InputController {
 
   public readonly reset = (): void => {
     this.keys.clear();
+    this.dashQueued = false;
     this.activePointerId = null;
     this.touchX = 0;
     this.touchZ = 0;
     this.joystickBase.classList.remove('visible');
     this.joystickKnob.style.transform = 'translate(-50%, -50%)';
   };
+
+  /** Queue a dash from an on-screen button (mobile) or other UI source. */
+  public requestDash(): void {
+    if (!this.enabled) return;
+    this.dashQueued = true;
+  }
+
+  /** Returns true once per dash press, then clears the queued request. */
+  public consumeDash(): boolean {
+    if (!this.enabled || !this.dashQueued) {
+      this.dashQueued = false;
+      return false;
+    }
+    this.dashQueued = false;
+    return true;
+  }
 
   public dispose(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
@@ -96,6 +115,9 @@ export class InputController {
       event.code === 'Space'
     ) {
       event.preventDefault();
+    }
+    if (!event.repeat && DASH_KEYS.has(event.code) && this.enabled) {
+      this.dashQueued = true;
     }
     this.keys.add(event.code);
   };

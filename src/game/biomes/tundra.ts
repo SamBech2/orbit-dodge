@@ -162,7 +162,7 @@ export const TUNDRA_BIOME: BiomeConfig = {
     },
     moveSpeed: {
       title: 'Razor Skates',
-      description: '+14% skating glide speed and sharper momentum carving.',
+      description: '+14% skating glide speed and sharper momentum carving; −7% dash cooldown.',
       icon: '➤',
     },
     magnet: {
