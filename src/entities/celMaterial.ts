@@ -11,14 +11,15 @@ export interface CelFlashRecord {
 let sharedGradientMap: THREE.DataTexture | null = null;
 
 /**
- * Shared 3-step cel-shading ramp (crisp Hades / Wind Waker shadow, midtone, and sunlit highlight).
+ * Legacy toon gradient ramp kept for compatibility if any caller explicitly
+ * requests it; default entity shading now uses Vibrant Stylized PBR.
  */
 export function getToonGradientMap(): THREE.DataTexture {
   if (sharedGradientMap) return sharedGradientMap;
   const colors = new Uint8Array([
-    108, 108, 118, 255, // Deep stylized shadow step
-    196, 196, 202, 255, // Warm midtone step
-    255, 255, 255, 255, // Crisp sunlit highlight step
+    108, 108, 118, 255,
+    196, 196, 202, 255,
+    255, 255, 255, 255,
   ]);
   const tex = new THREE.DataTexture(colors, 3, 1, THREE.RGBAFormat);
   tex.minFilter = THREE.NearestFilter;
@@ -29,27 +30,40 @@ export function getToonGradientMap(): THREE.DataTexture {
   return tex;
 }
 
+/**
+ * Creates a Vibrant Nintendo / Zelda-Style Stylized PBR material that catches
+ * HDR sky-bounce IBL reflections, warm sunlight specular highlights, and crisp
+ * real-time shadows cleanly without flat lo-fi banding.
+ */
 export function makeCelMat(
   color: number,
   opts?: {
     map?: THREE.Texture;
+    normalMap?: THREE.Texture;
     alphaMap?: THREE.Texture;
     alphaTest?: number;
+    roughness?: number;
+    metalness?: number;
     emissive?: number;
     emissiveIntensity?: number;
+    envMapIntensity?: number;
     side?: THREE.Side;
     transparent?: boolean;
     opacity?: number;
   },
-): THREE.MeshToonMaterial {
-  return new THREE.MeshToonMaterial({
+): THREE.MeshStandardMaterial {
+  const hasStrongEmissive = (opts?.emissiveIntensity ?? 0) > 0.35;
+  return new THREE.MeshStandardMaterial({
     color,
-    gradientMap: getToonGradientMap(),
     map: opts?.map ?? null,
+    normalMap: opts?.normalMap ?? null,
     alphaMap: opts?.alphaMap ?? null,
     alphaTest: opts?.alphaTest ?? 0,
+    roughness: opts?.roughness ?? (hasStrongEmissive ? 0.32 : 0.48),
+    metalness: opts?.metalness ?? (hasStrongEmissive ? 0.16 : 0.08),
     emissive: opts?.emissive ?? 0x000000,
     emissiveIntensity: opts?.emissiveIntensity ?? 0,
+    envMapIntensity: opts?.envMapIntensity ?? 1.15,
     side: opts?.side ?? THREE.FrontSide,
     transparent: opts?.transparent ?? false,
     opacity: opts?.opacity ?? 1,
@@ -57,41 +71,16 @@ export function makeCelMat(
 }
 
 /**
- * Attaches crisp inverted-hull dark ink outlines to solid meshes under `root`,
- * skipping translucent VFX, contact shadows, halos, and meshes flagged `noOutline`.
+ * Disabled under Vibrant Stylized PBR: crisp PBR specular rims, HDR sky bounce,
+ * and 2048px real-time shadows define clean silhouettes without chunky black
+ * inverted-hull outline rings.
  */
 export function addCelOutline(
-  root: THREE.Object3D,
-  thickness = 0.045,
-  outlineColor = 0x1a111f,
+  _root: THREE.Object3D,
+  _thickness = 0.045,
+  _outlineColor = 0x1a111f,
 ): void {
-  const outlineMat = new THREE.MeshBasicMaterial({
-    color: outlineColor,
-    side: THREE.BackSide,
-  });
-
-  const targets: THREE.Mesh[] = [];
-  root.traverse((child) => {
-    if (!(child instanceof THREE.Mesh)) return;
-    if (child.userData.noOutline || child.userData.noShadow || child.userData.isOutline) {
-      return;
-    }
-    const mat = Array.isArray(child.material) ? child.material[0] : child.material;
-    if (!mat) return;
-    if (mat.transparent && (mat.opacity < 0.85 || mat.blending === THREE.AdditiveBlending)) {
-      return;
-    }
-    targets.push(child);
-  });
-
-  for (const mesh of targets) {
-    const outline = new THREE.Mesh(mesh.geometry, outlineMat);
-    outline.userData.isOutline = true;
-    outline.userData.noShadow = true;
-    outline.userData.sharedGeo = true;
-    outline.scale.setScalar(1 + thickness);
-    mesh.add(outline);
-  }
+  // Intentionally a no-op under Vibrant Nintendo/Zelda PBR lighting
 }
 
 export function enableCelShadows(obj: THREE.Object3D): void {
@@ -143,7 +132,7 @@ export function applyCelFlash(
     if (active) {
       r.material.color.setHex(PALETTE.hitFlash);
       r.material.emissive.setHex(tintColor);
-      r.material.emissiveIntensity = 0.65;
+      r.material.emissiveIntensity = 0.85;
     } else {
       r.material.color.setHex(r.baseColor);
       r.material.emissive.setHex(r.baseEmissive);

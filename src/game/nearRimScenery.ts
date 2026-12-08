@@ -3,7 +3,14 @@ import type { BiomeBuildContext } from './biomeSceneBuilders';
 import type { BiomeConfig } from './biomes/types';
 import { WATERWORLD_MINI_ATOLLS } from './biomes/waterworld';
 import { ARENA_RADIUS } from './constants';
-import { createArenaFloorMaterial } from './terrainShader';
+import {
+  buildBiomeAtmosphereParticles,
+  createBiomePbrFloorMaterial,
+  createLushTreeCanopyGeometry,
+  createSculptedCliffSpireGeometry,
+  createSculptedRockGeometry,
+  getSharedStoneNormalMap,
+} from './pbrEnvironment';
 
 function makeStdMat(
   ctx: BiomeBuildContext,
@@ -17,19 +24,24 @@ function makeStdMat(
     opacity?: number;
     side?: THREE.Side;
     flatShading?: boolean;
+    stoneNormal?: boolean;
   },
 ): THREE.MeshStandardMaterial {
+  const useNormal = opts?.stoneNormal ?? false;
   return ctx.track(
     new THREE.MeshStandardMaterial({
       color,
-      roughness: opts?.roughness ?? 0.78,
-      metalness: opts?.metalness ?? 0.06,
+      normalMap: useNormal ? getSharedStoneNormalMap() : null,
+      normalScale: useNormal ? new THREE.Vector2(0.85, 0.85) : undefined,
+      roughness: opts?.roughness ?? 0.62,
+      metalness: opts?.metalness ?? 0.08,
       emissive: opts?.emissive ?? 0x000000,
       emissiveIntensity: opts?.emissiveIntensity ?? 0,
+      envMapIntensity: 1.12,
       transparent: opts?.transparent ?? false,
       opacity: opts?.opacity ?? 1,
       side: opts?.side ?? THREE.FrontSide,
-      flatShading: opts?.flatShading ?? true,
+      flatShading: opts?.flatShading ?? false,
     }),
   );
 }
@@ -49,6 +61,7 @@ function buildMiniPalm(
   trunk.position.y = height * 0.5;
   trunk.rotation.z = lean;
   trunk.castShadow = true;
+  trunk.receiveShadow = true;
   g.add(trunk);
 
   const crown = new THREE.Group();
@@ -60,6 +73,7 @@ function buildMiniPalm(
     frond.rotation.z = -Math.PI * 0.38;
     frond.rotation.y = -a;
     frond.scale.set(1, 1, 0.28);
+    frond.castShadow = true;
     crown.add(frond);
   }
   g.add(crown);
@@ -79,6 +93,7 @@ function buildPineTree(
   const trunk = new THREE.Mesh(trunkGeo, trunkMat);
   trunk.position.y = 1.4 * scale;
   trunk.scale.setScalar(scale);
+  trunk.castShadow = true;
   tree.add(trunk);
 
   for (let tier = 0; tier < 3; tier++) {
@@ -87,6 +102,7 @@ function buildPineTree(
     cone.scale.set(s, s * 1.15, s);
     cone.position.y = (2.6 + tier * 1.65) * scale;
     cone.castShadow = true;
+    cone.receiveShadow = true;
     tree.add(cone);
 
     if (snowMat) {
@@ -100,30 +116,35 @@ function buildPineTree(
 }
 
 /**
- * Installs the bespoke organic GLSL biome arena floor (replacing color-swapped tiles)
- * plus rich, unmistakable Near-Perimeter Scenery (`r = 50–76`) visible right from the
- * top-down gameplay camera in ALL 6 BIOMES, and Waterworld's 3 interior Mini-Atoll Islands.
+ * Installs the true PBR shadow-receiving biome arena floor (albedo + Sobel
+ * normal + roughness + volcanic emissive), floating atmospheric light motes,
+ * and sculpted Near-Perimeter Scenery (`r = 50–76`) across ALL 6 BIOMES.
  */
 export function buildNearRimScenery(
   config: BiomeConfig,
   ctx: BiomeBuildContext,
 ): void {
-  // 1. Bespoke Organic GLSL Arena Floor for all 5 land biomes (Waterworld keeps seamless ocean!)
+  // 1. True PBR Shadow-Receiving Arena Floor for all 5 land biomes (Waterworld keeps seamless ocean!)
   if (config.terrainMode !== 'ocean') {
     const floorGeo = ctx.track(new THREE.CircleGeometry(ARENA_RADIUS + 0.88, 96));
-    const floorMat = ctx.track(createArenaFloorMaterial(config.terrainMode));
+    const floorMat = ctx.track(createBiomePbrFloorMaterial(config.terrainMode));
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     floorMesh.rotation.x = -Math.PI / 2;
-    floorMesh.position.y = 0.008;
+    floorMesh.position.y = 0.012;
     floorMesh.receiveShadow = true;
     ctx.root.add(floorMesh);
 
-    ctx.customUpdaters.push((_dt, animTime) => {
-      floorMat.uniforms.uTime.value = animTime;
-    });
+    if (config.terrainMode === 'volcanic') {
+      ctx.customUpdaters.push((_dt, animTime) => {
+        floorMat.emissiveIntensity = 1.32 + Math.sin(animTime * 2.4) * 0.28;
+      });
+    }
   }
 
-  // 2. Biome-Specific Dense Near-Rim Landmarks (`r = 50–76`)
+  // 2. Floating Atmospheric Sunlight Motes / Snow / Fireflies / Blossoms / Embers
+  buildBiomeAtmosphereParticles(config, ctx);
+
+  // 3. Biome-Specific Sculpted Near-Rim Landmarks (`r = 50–76`)
   switch (config.id) {
     case 'desert':
       buildDesertNearRim(ctx);
@@ -147,21 +168,31 @@ export function buildNearRimScenery(
 }
 
 function buildDesertNearRim(ctx: BiomeBuildContext): void {
-  const sandRock = makeStdMat(ctx, 0xc98256);
-  const redMesa = makeStdMat(ctx, 0xa8553b);
-  const goldTrim = makeStdMat(ctx, 0xf2c15a, { emissive: 0x996514, emissiveIntensity: 0.25 });
-  const tentCrimson = makeStdMat(ctx, 0xc83737, { side: THREE.DoubleSide });
-  const tentTeal = makeStdMat(ctx, 0x248b8d, { side: THREE.DoubleSide });
-  const trunkMat = makeStdMat(ctx, 0x7a5134);
-  const frondMat = makeStdMat(ctx, 0x4c8a3c);
-  const poolMat = makeStdMat(ctx, 0x35c2c9, { emissive: 0x166e78, emissiveIntensity: 0.35 });
+  const sandRock = makeStdMat(ctx, 0xd48c5c, { roughness: 0.72, stoneNormal: true });
+  const redMesa = makeStdMat(ctx, 0xb55e42, { roughness: 0.74, stoneNormal: true });
+  const goldTrim = makeStdMat(ctx, 0xffd166, {
+    roughness: 0.28,
+    metalness: 0.55,
+    emissive: 0xa86b14,
+    emissiveIntensity: 0.32,
+  });
+  const tentCrimson = makeStdMat(ctx, 0xd43b38, { roughness: 0.78, side: THREE.DoubleSide });
+  const tentTeal = makeStdMat(ctx, 0x269aa0, { roughness: 0.78, side: THREE.DoubleSide });
+  const trunkMat = makeStdMat(ctx, 0x7d5336, { roughness: 0.85, stoneNormal: true });
+  const frondMat = makeStdMat(ctx, 0x4e9940, { roughness: 0.55 });
+  const poolMat = makeStdMat(ctx, 0x3ad2db, {
+    roughness: 0.14,
+    metalness: 0.18,
+    emissive: 0x167885,
+    emissiveIntensity: 0.35,
+  });
 
-  const trunkGeo = ctx.track(new THREE.CylinderGeometry(0.16, 0.32, 1, 7));
-  const frondGeo = ctx.track(new THREE.ConeGeometry(0.45, 2.2, 4));
+  const trunkGeo = ctx.track(new THREE.CylinderGeometry(0.16, 0.32, 1, 8));
+  const frondGeo = ctx.track(new THREE.ConeGeometry(0.45, 2.2, 5));
   const obeliskGeo = ctx.track(new THREE.CylinderGeometry(0.45, 0.95, 11, 4));
-  const rockGeo = ctx.track(new THREE.DodecahedronGeometry(1, 0));
+  const rockGeo = ctx.track(createSculptedRockGeometry(1.0, 2.1));
   const tentGeo = ctx.track(new THREE.ConeGeometry(3.4, 3.2, 4));
-  const poolGeo = ctx.track(new THREE.CircleGeometry(5.5, 20));
+  const poolGeo = ctx.track(new THREE.CircleGeometry(5.5, 24));
 
   // Ring of 22 desert palms, outer oases, carved Petra obelisks & merchant tents right at r = 52–72!
   for (let i = 0; i < 20; i++) {
@@ -221,18 +252,28 @@ function buildDesertNearRim(ctx: BiomeBuildContext): void {
 }
 
 function buildTundraNearRim(ctx: BiomeBuildContext): void {
-  const trunkMat = makeStdMat(ctx, 0x4b3526);
-  const pineMat = makeStdMat(ctx, 0x204d46);
-  const snowMat = makeStdMat(ctx, 0xf0f8ff);
-  const iceMat = makeStdMat(ctx, 0x76d6f5, { emissive: 0x2478a8, emissiveIntensity: 0.35 });
-  const timberMat = makeStdMat(ctx, 0x69452c);
-  const lanternMat = makeStdMat(ctx, 0xffc852, { emissive: 0xff9224, emissiveIntensity: 1.5 });
+  const trunkMat = makeStdMat(ctx, 0x4b3526, { roughness: 0.85, stoneNormal: true });
+  const pineMat = makeStdMat(ctx, 0x225a4e, { roughness: 0.62 });
+  const snowMat = makeStdMat(ctx, 0xf2f9ff, { roughness: 0.72 });
+  const iceMat = makeStdMat(ctx, 0x7be2ff, {
+    roughness: 0.16,
+    metalness: 0.2,
+    emissive: 0x2482b8,
+    emissiveIntensity: 0.42,
+    stoneNormal: true,
+  });
+  const timberMat = makeStdMat(ctx, 0x6e492e, { roughness: 0.82, stoneNormal: true });
+  const lanternMat = makeStdMat(ctx, 0xffd25e, {
+    roughness: 0.2,
+    emissive: 0xff9a28,
+    emissiveIntensity: 1.65,
+  });
 
-  const trunkGeo = ctx.track(new THREE.CylinderGeometry(0.24, 0.36, 2.8, 6));
-  const coneGeo = ctx.track(new THREE.ConeGeometry(1.7, 3.2, 7));
-  const bergGeo = ctx.track(new THREE.OctahedronGeometry(1, 0));
+  const trunkGeo = ctx.track(new THREE.CylinderGeometry(0.24, 0.36, 2.8, 8));
+  const coneGeo = ctx.track(new THREE.ConeGeometry(1.7, 3.2, 8));
+  const bergGeo = ctx.track(createSculptedCliffSpireGeometry(1.0, 2.2, 4.3));
 
-  // Dense ring of 34 snow-laden Nordic pines, jagged glacier icebergs & glowing Arctic watchtowers at r = 51–73!
+  // Dense ring of 32 snow-laden Nordic pines, sculpted glacier icebergs & glowing Arctic watchtowers at r = 51–73!
   for (let i = 0; i < 32; i++) {
     const a = (i / 32) * Math.PI * 2;
     const r = 51.5 + (i % 4) * 5.6;
@@ -245,18 +286,19 @@ function buildTundraNearRim(ctx: BiomeBuildContext): void {
       tower.position.set(x, -0.4, z);
       const base = new THREE.Mesh(ctx.track(new THREE.BoxGeometry(3.2, 7.5, 3.2)), timberMat);
       base.position.y = 3.75;
+      base.castShadow = true;
       const roof = new THREE.Mesh(ctx.track(new THREE.ConeGeometry(3.0, 2.8, 4)), snowMat);
       roof.position.y = 8.9;
       roof.rotation.y = Math.PI / 4;
-      const lamp = new THREE.Mesh(ctx.track(new THREE.SphereGeometry(0.55, 8, 6)), lanternMat);
+      const lamp = new THREE.Mesh(ctx.track(new THREE.SphereGeometry(0.55, 10, 8)), lanternMat);
       lamp.position.y = 6.8;
       tower.add(base, roof, lamp);
       ctx.root.add(tower);
     } else if (i % 4 === 2) {
-      // Towering translucent-blue jagged glacier iceberg spire
+      // Towering translucent-blue sculpted glacier iceberg spire
       const berg = new THREE.Mesh(bergGeo, iceMat);
-      berg.scale.set(2.8 + (i % 3), 5.5 + (i % 4) * 1.8, 2.5);
-      berg.position.set(x, 2.2, z);
+      berg.scale.set(2.8 + (i % 3), 2.8 + (i % 4) * 0.9, 2.5);
+      berg.position.set(x, 2.4, z);
       berg.rotation.y = a;
       ctx.root.add(berg);
     } else {
@@ -276,18 +318,35 @@ function buildTundraNearRim(ctx: BiomeBuildContext): void {
 }
 
 function buildRainforestNearRim(ctx: BiomeBuildContext): void {
-  const barkMat = makeStdMat(ctx, 0x523722);
-  const deepCanopy = makeStdMat(ctx, 0x1a6b36);
-  const brightCanopy = makeStdMat(ctx, 0x38a84b);
-  const flowerPink = makeStdMat(ctx, 0xff4f94, { emissive: 0xa81856, emissiveIntensity: 0.25 });
-  const flowerGold = makeStdMat(ctx, 0xffd038, { emissive: 0xb87a10, emissiveIntensity: 0.25 });
-  const mossyStone = makeStdMat(ctx, 0x556e54);
-  const jadeGlow = makeStdMat(ctx, 0x58ffb0, { emissive: 0x26e688, emissiveIntensity: 1.4 });
-  const waterFallMat = makeStdMat(ctx, 0x62e8ff, { emissive: 0x2299c8, emissiveIntensity: 0.45 });
+  const barkMat = makeStdMat(ctx, 0x573b24, { roughness: 0.86, stoneNormal: true });
+  const deepCanopy = makeStdMat(ctx, 0x1d783d, { roughness: 0.56 });
+  const brightCanopy = makeStdMat(ctx, 0x3ec052, { roughness: 0.52 });
+  const flowerPink = makeStdMat(ctx, 0xff5a9e, {
+    roughness: 0.38,
+    emissive: 0xc22066,
+    emissiveIntensity: 0.45,
+  });
+  const flowerGold = makeStdMat(ctx, 0xffd848, {
+    roughness: 0.38,
+    emissive: 0xcc8814,
+    emissiveIntensity: 0.45,
+  });
+  const mossyStone = makeStdMat(ctx, 0x5b765a, { roughness: 0.62, stoneNormal: true });
+  const jadeGlow = makeStdMat(ctx, 0x5effb8, {
+    roughness: 0.2,
+    emissive: 0x26e688,
+    emissiveIntensity: 1.55,
+  });
+  const waterFallMat = makeStdMat(ctx, 0x6eeeff, {
+    roughness: 0.14,
+    metalness: 0.12,
+    emissive: 0x24a6d8,
+    emissiveIntensity: 0.55,
+  });
 
-  const trunkGeo = ctx.track(new THREE.CylinderGeometry(0.48, 0.85, 8.5, 7));
-  const crownGeo = ctx.track(new THREE.DodecahedronGeometry(3.2, 1));
-  const fernGeo = ctx.track(new THREE.ConeGeometry(1.4, 2.4, 5));
+  const trunkGeo = ctx.track(new THREE.CylinderGeometry(0.48, 0.85, 8.5, 8));
+  const crownGeo = ctx.track(createLushTreeCanopyGeometry(3.2, 5.2));
+  const fernGeo = ctx.track(new THREE.ConeGeometry(1.4, 2.4, 6));
 
   // Dense living emerald jungle wall right around r = 50–72!
   for (let i = 0; i < 36; i++) {
@@ -305,6 +364,8 @@ function buildRainforestNearRim(ctx: BiomeBuildContext): void {
         const w = 7.5 - step * 1.8;
         const tier = new THREE.Mesh(ctx.track(new THREE.BoxGeometry(w, 2.4, w)), mossyStone);
         tier.position.y = 1.2 + step * 2.3;
+        tier.castShadow = true;
+        tier.receiveShadow = true;
         ruin.add(tier);
       }
       const crystal = new THREE.Mesh(ctx.track(new THREE.OctahedronGeometry(0.9, 0)), jadeGlow);
@@ -321,9 +382,11 @@ function buildRainforestNearRim(ctx: BiomeBuildContext): void {
       const trunk = new THREE.Mesh(trunkGeo, barkMat);
       trunk.scale.setScalar(scale);
       trunk.position.y = 4.2 * scale;
+      trunk.castShadow = true;
       const crownA = new THREE.Mesh(crownGeo, i % 2 === 0 ? deepCanopy : brightCanopy);
       crownA.scale.set(1.25 * scale, 0.65 * scale, 1.25 * scale);
       crownA.position.y = 8.2 * scale;
+      crownA.castShadow = true;
       const crownB = new THREE.Mesh(crownGeo, brightCanopy);
       crownB.scale.set(0.85 * scale, 0.52 * scale, 0.85 * scale);
       crownB.position.set(1.4 * scale, 9.4 * scale, 0.6 * scale);
@@ -341,20 +404,24 @@ function buildRainforestNearRim(ctx: BiomeBuildContext): void {
 }
 
 function buildAlpineNearRim(ctx: BiomeBuildContext): void {
-  const trunkMat = makeStdMat(ctx, 0x5c3d26);
-  const spruceMat = makeStdMat(ctx, 0x26663d);
-  const snowMat = makeStdMat(ctx, 0xf6f9fc);
-  const graniteMat = makeStdMat(ctx, 0x7e8894);
-  const chaletWood = makeStdMat(ctx, 0x8f5936);
-  const slateRoof = makeStdMat(ctx, 0x3b4e63);
-  const windowGlow = makeStdMat(ctx, 0xffe078, { emissive: 0xffb224, emissiveIntensity: 1.5 });
-  const meadowHill = makeStdMat(ctx, 0x4ca64e);
+  const trunkMat = makeStdMat(ctx, 0x5c3d26, { roughness: 0.85, stoneNormal: true });
+  const spruceMat = makeStdMat(ctx, 0x2b7544, { roughness: 0.58 });
+  const snowMat = makeStdMat(ctx, 0xf6f9fc, { roughness: 0.68 });
+  const graniteMat = makeStdMat(ctx, 0x8692a0, { roughness: 0.68, stoneNormal: true });
+  const chaletWood = makeStdMat(ctx, 0x945e39, { roughness: 0.78, stoneNormal: true });
+  const slateRoof = makeStdMat(ctx, 0x3d546b, { roughness: 0.52, metalness: 0.14 });
+  const windowGlow = makeStdMat(ctx, 0xffe47c, {
+    roughness: 0.2,
+    emissive: 0xffb824,
+    emissiveIntensity: 1.65,
+  });
+  const meadowHill = makeStdMat(ctx, 0x56b856, { roughness: 0.74 });
 
-  const trunkGeo = ctx.track(new THREE.CylinderGeometry(0.24, 0.36, 2.8, 6));
-  const coneGeo = ctx.track(new THREE.ConeGeometry(1.65, 3.4, 7));
-  const peakGeo = ctx.track(new THREE.ConeGeometry(6.5, 16, 6));
+  const trunkGeo = ctx.track(new THREE.CylinderGeometry(0.24, 0.36, 2.8, 8));
+  const coneGeo = ctx.track(new THREE.ConeGeometry(1.65, 3.4, 8));
+  const peakGeo = ctx.track(createSculptedCliffSpireGeometry(6.2, 16, 6.7));
 
-  // Ring of 34 alpine evergreens, charming timber cliff chalets, flower hills & snow-capped peaks at r = 51–74!
+  // Ring of 34 alpine evergreens, charming timber cliff chalets, flower hills & sculpted snow-capped peaks at r = 51–74!
   for (let i = 0; i < 34; i++) {
     const a = (i / 34) * Math.PI * 2;
     const r = 51.5 + (i % 4) * 5.8;
@@ -368,6 +435,7 @@ function buildAlpineNearRim(ctx: BiomeBuildContext): void {
       chalet.rotation.y = -a + Math.PI / 2;
       const cabin = new THREE.Mesh(ctx.track(new THREE.BoxGeometry(5.6, 3.6, 4.4)), chaletWood);
       cabin.position.y = 1.8;
+      cabin.castShadow = true;
       const roof = new THREE.Mesh(ctx.track(new THREE.ConeGeometry(4.6, 3.2, 4)), slateRoof);
       roof.position.y = 5.1;
       roof.rotation.y = Math.PI / 4;
@@ -378,7 +446,7 @@ function buildAlpineNearRim(ctx: BiomeBuildContext): void {
       chalet.add(cabin, roof, winL, winR);
       ctx.root.add(chalet);
     } else if (i % 5 === 2) {
-      // Dramatic snow-capped alpine granite peak rising close outside the arena
+      // Dramatic sculpted snow-capped alpine granite peak rising close outside the arena
       const peak = new THREE.Group();
       peak.position.set(x, -1.0, z);
       const s = 0.8 + (i % 3) * 0.28;
@@ -392,7 +460,7 @@ function buildAlpineNearRim(ctx: BiomeBuildContext): void {
       ctx.root.add(peak);
     } else {
       // Lush sunlit evergreen spruce tree on grassy hillock
-      const hill = new THREE.Mesh(ctx.track(new THREE.SphereGeometry(2.6, 8, 6)), meadowHill);
+      const hill = new THREE.Mesh(ctx.track(new THREE.SphereGeometry(2.6, 12, 8)), meadowHill);
       hill.scale.set(1.2, 0.42, 1.2);
       hill.position.set(x, -0.4, z);
       const pine = buildPineTree(
@@ -410,11 +478,19 @@ function buildAlpineNearRim(ctx: BiomeBuildContext): void {
 }
 
 function buildVolcanicNearRim(ctx: BiomeBuildContext): void {
-  const obsidianMat = makeStdMat(ctx, 0x261d26);
-  const charredRock = makeStdMat(ctx, 0x3b2c33);
+  const obsidianMat = makeStdMat(ctx, 0x2c212c, {
+    roughness: 0.38,
+    metalness: 0.24,
+    stoneNormal: true,
+  });
+  const charredRock = makeStdMat(ctx, 0x423138, {
+    roughness: 0.68,
+    stoneNormal: true,
+  });
   const lavaMat = makeStdMat(ctx, 0xff7b22, {
-    emissive: 0xff4400,
-    emissiveIntensity: 1.35,
+    roughness: 0.22,
+    emissive: 0xff4800,
+    emissiveIntensity: 1.55,
   });
 
   // Glowing molten lava river moat encircling r = 49–58!
@@ -425,10 +501,10 @@ function buildVolcanicNearRim(ctx: BiomeBuildContext): void {
   ctx.root.add(moat);
 
   ctx.customUpdaters.push((_dt, animTime) => {
-    lavaMat.emissiveIntensity = 1.15 + Math.sin(animTime * 2.6) * 0.28;
+    lavaMat.emissiveIntensity = 1.35 + Math.sin(animTime * 2.6) * 0.32;
   });
 
-  const spireGeo = ctx.track(new THREE.ConeGeometry(2.2, 11.5, 5));
+  const spireGeo = ctx.track(createSculptedCliffSpireGeometry(2.4, 11.5, 8.9));
 
   // Ring of 28 jagged obsidian spires, volcanic battlements & glowing magma cascades at r = 53–74!
   for (let i = 0; i < 28; i++) {
@@ -461,9 +537,10 @@ function buildVolcanicNearRim(ctx: BiomeBuildContext): void {
 }
 
 function buildWaterworldAtollsAndNearRim(ctx: BiomeBuildContext): void {
-  const sandMat = makeStdMat(ctx, 0xf2d18a);
-  const grassMat = makeStdMat(ctx, 0x3ea652);
-  const rockMat = makeStdMat(ctx, 0x6e7880);
+  const sandMat = makeStdMat(ctx, 0xf5d690, { roughness: 0.78 });
+  const grassMat = makeStdMat(ctx, 0x45b558, { roughness: 0.62 });
+  const rockMat = makeStdMat(ctx, 0x76828a, { roughness: 0.68, stoneNormal: true });
+  const atollRockGeo = ctx.track(createSculptedRockGeometry(0.9, 3.7));
   const foamMat = makeStdMat(ctx, 0xdff8ff, {
     emissive: 0x72d8e8,
     emissiveIntensity: 0.35,
@@ -523,8 +600,9 @@ function buildWaterworldAtollsAndNearRim(ctx: BiomeBuildContext): void {
     knoll.position.y = 0.76;
     g.add(knoll);
 
-    const rock = new THREE.Mesh(ctx.track(new THREE.DodecahedronGeometry(0.85, 0)), rockMat);
+    const rock = new THREE.Mesh(atollRockGeo, rockMat);
     rock.position.set(-0.9, 0.9, 0.7);
+    rock.castShadow = true;
     g.add(rock);
 
     // Two leaning tropical palm trees swaying in the ocean breeze

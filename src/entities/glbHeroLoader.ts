@@ -11,7 +11,6 @@ import {
   applyCelFlash,
   collectCelFlashRecords,
   disposeCelObjectTree,
-  getToonGradientMap,
   makeCelMat,
 } from './celMaterial';
 import { buildConcept2BHeroRig } from './heroModels';
@@ -541,8 +540,10 @@ function instantiateSkeletalRig(
   const clonedScene = SkeletonUtils.clone(gltf.scene);
   modelHolder.add(clonedScene);
 
-  // Convert embedded PBR materials into crisp 3-step cel-shaded MeshToonMaterials
-  // while strictly preserving every mesh's embedded diffuse texture & skinning!
+  // Preserve & enhance full PBR MeshStandardMaterials (albedo, normal, roughness,
+  // metalness, AO, emissive maps) for Vibrant Nintendo/Zelda-style IBL & shadows!
+  // This gives KayKit crisp sunlit highlights today and supports Mixamo/Fab PBR
+  // characters at 100% fidelity the moment they are dropped in.
   const biomeTintColor = new THREE.Color(
     applyBiomeTint ? BIOME_SUBTLE_TINTS[biomeId] : 0xffffff,
   );
@@ -553,38 +554,58 @@ function instantiateSkeletalRig(
     child.castShadow = true;
     child.receiveShadow = true;
 
-    const convertOne = (mat: THREE.Material): THREE.Material => {
+    const enhanceOne = (mat: THREE.Material): THREE.Material => {
       if (
         mat instanceof THREE.MeshStandardMaterial ||
-        mat instanceof THREE.MeshPhysicalMaterial ||
-        mat instanceof THREE.MeshPhongMaterial
+        mat instanceof THREE.MeshPhysicalMaterial
       ) {
+        const clonedMat = mat.clone();
+        if (clonedMat.map) {
+          clonedMat.map.colorSpace = THREE.SRGBColorSpace;
+        }
+        clonedMat.color.multiply(biomeTintColor);
+        // Keep embedded roughnessMap/metalnessMap untouched for Mixamo/Fab PBR assets;
+        // apply clean painterly Zelda roughness on flat-albedo models without a map.
+        if (!clonedMat.roughnessMap) {
+          clonedMat.roughness = Math.min(0.62, Math.max(0.42, clonedMat.roughness));
+        }
+        if (!clonedMat.metalnessMap) {
+          clonedMat.metalness = Math.max(0.08, clonedMat.metalness);
+        }
+        clonedMat.envMapIntensity = 1.18;
+        ownedMaterials.push(clonedMat);
+        return clonedMat;
+      }
+      if (mat instanceof THREE.MeshPhongMaterial) {
         if (mat.map) {
           mat.map.colorSpace = THREE.SRGBColorSpace;
         }
-        const toon = new THREE.MeshToonMaterial({
+        const pbr = new THREE.MeshStandardMaterial({
           color: mat.color.clone().multiply(biomeTintColor),
           map: mat.map ?? null,
-          gradientMap: getToonGradientMap(),
+          normalMap: mat.normalMap ?? null,
+          roughness: 0.48,
+          metalness: 0.08,
           emissive: mat.emissive
             ? mat.emissive.clone()
             : new THREE.Color(0x000000),
           emissiveIntensity: mat.emissiveIntensity ?? 0,
+          envMapIntensity: 1.18,
           transparent: mat.transparent,
           opacity: mat.opacity,
           alphaTest: mat.alphaTest,
           side: mat.side,
         });
-        ownedMaterials.push(toon);
-        return toon;
+        ownedMaterials.push(pbr);
+        return pbr;
       }
       return mat;
     };
 
     if (Array.isArray(child.material)) {
-      child.material = child.material.map(convertOne);
+      child.material = child.material.map(enhanceOne);
     } else if (child.material) {
-      child.material = convertOne(child.material);
+      child.material = enhanceOne(child.material);
     }
   });
 

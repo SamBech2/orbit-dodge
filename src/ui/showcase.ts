@@ -11,6 +11,7 @@ import {
   type BiomeConfig,
 } from '../game/biomes';
 import { PALETTE, SHOWCASE_ROSTER } from '../game/constants';
+import { generateBiomeEnvironmentMap } from '../game/pbrEnvironment';
 import type { BiomeId, ShowcaseCharacterId } from '../game/types';
 
 interface BiomeShowcaseEntry {
@@ -491,6 +492,7 @@ export class CharacterShowcase {
   private lastPointerX = 0;
   private userYaw = 0.35;
   private showcaseAttackTimer = 0.4;
+  private showcaseEnvTarget: THREE.WebGLRenderTarget | null = null;
 
   constructor() {
     this.modal = this.requireEl('showcase-modal');
@@ -522,16 +524,17 @@ export class CharacterShowcase {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
 
-    this.hemiLight = new THREE.HemisphereLight(0xb59ed6, 0xd49b6a, 1.05);
+    this.hemiLight = new THREE.HemisphereLight(0xb59ed6, 0xd49b6a, 1.15);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xffd28f, 1.65);
+    this.keyLight = new THREE.DirectionalLight(0xffd28f, 1.85);
     this.keyLight.position.set(5, 7, 5);
     this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(512, 512);
+    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.bias = -0.0004;
     this.scene.add(this.keyLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x8c87d9, 0.72);
+    this.rimLight = new THREE.DirectionalLight(0x8c87d9, 0.85);
     this.rimLight.position.set(-5, 4, -4);
     this.scene.add(this.rimLight);
 
@@ -607,6 +610,11 @@ export class CharacterShowcase {
     this.close();
     this.clearCurrentRig();
     window.removeEventListener('resize', this.handleResize);
+    if (this.showcaseEnvTarget) {
+      this.showcaseEnvTarget.dispose();
+      this.showcaseEnvTarget = null;
+    }
+    this.scene.environment = null;
     this.pedGeo.dispose();
     this.pedMat.dispose();
     this.trimGeo.dispose();
@@ -652,6 +660,13 @@ export class CharacterShowcase {
     this.hemiLight.groundColor.setHex(biome.atmosphere.hemiGround);
     this.keyLight.color.setHex(biome.atmosphere.dirColor);
     this.rimLight.color.setHex(biome.atmosphere.rimColor);
+
+    if (this.showcaseEnvTarget) {
+      this.showcaseEnvTarget.dispose();
+    }
+    this.showcaseEnvTarget = generateBiomeEnvironmentMap(this.renderer, biome);
+    this.scene.environment = this.showcaseEnvTarget.texture;
+    this.scene.environmentIntensity = 1.1;
 
     this.pedMat.color.setHex(
       PEDESTAL_STONE_COLORS[biome.id] ?? PALETTE.arena,

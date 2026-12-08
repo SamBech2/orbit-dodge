@@ -24,9 +24,11 @@ function makeMat(
     emissiveIntensity?: number;
     side?: THREE.Side;
   },
-): THREE.MeshToonMaterial {
+): THREE.MeshStandardMaterial {
   return makeCelMat(color, {
     map: opts?.map,
+    roughness: opts?.roughness,
+    metalness: opts?.metalness,
     emissive: opts?.emissive,
     emissiveIntensity: opts?.emissiveIntensity,
     side: opts?.side,

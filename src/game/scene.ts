@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { DESERT_BIOME } from './biomes/desert';
 import type { BiomeConfig } from './biomes/types';
 import {
@@ -11,6 +15,7 @@ import {
   type TorchVisual,
 } from './biomeSceneBuilders';
 import { PALETTE } from './constants';
+import { generateBiomeEnvironmentMap } from './pbrEnvironment';
 import { getGlowSpriteTexture } from './textures';
 import type { ScreenPoint } from './types';
 
@@ -45,6 +50,10 @@ export class ArenaScene {
   private skyMat!: THREE.ShaderMaterial;
   private sunMat!: THREE.MeshBasicMaterial;
   private sunHaloMat!: THREE.SpriteMaterial;
+  private composer!: EffectComposer;
+  private bloomPass!: UnrealBloomPass;
+  private composerTarget!: THREE.WebGLRenderTarget;
+  private biomeEnvTarget: THREE.WebGLRenderTarget | null = null;
 
   private shakeIntensity = 0;
   private animTime = 0;
@@ -72,13 +81,14 @@ export class ArenaScene {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.12;
 
     // Shared singleton glow sprite texture (owned by textures.ts cache — never disposed here)
     this.glowTex = getGlowSpriteTexture();
 
     this.setupLighting();
     this.buildSkyDome();
+    this.setupPostProcessing();
 
     this.scene.add(this.biomeGroup);
     this.loadBiome(DESERT_BIOME);
@@ -90,8 +100,8 @@ export class ArenaScene {
   }
 
   /**
-   * Hot-swaps the entire 3D arena, exterior vista, sky dome, fog, and lighting
-   * to the target biome with zero GPU memory leaks.
+   * Hot-swaps the entire 3D arena, exterior vista, sky dome, fog, HDR IBL
+   * environment map, and lighting to the target biome with zero GPU memory leaks.
    */
   public loadBiome(config: BiomeConfig): void {
     this.clearBiome();
@@ -111,10 +121,24 @@ export class ArenaScene {
 
     this.hemiLight.color.setHex(atm.hemiSky);
     this.hemiLight.groundColor.setHex(atm.hemiGround);
+    this.hemiLight.intensity = 1.12;
     this.dirLight.color.setHex(atm.dirColor);
-    this.dirLight.intensity = atm.dirIntensity;
+    this.dirLight.intensity = atm.dirIntensity * 1.12;
     this.rimLight.color.setHex(atm.rimColor);
-    this.rimLight.intensity = atm.rimIntensity;
+    this.rimLight.intensity = atm.rimIntensity * 1.18;
+
+    // Bake vibrant Zelda-style sky/sun HDR environment map for PBR reflections & sky bounce
+    if (this.biomeEnvTarget) {
+      this.biomeEnvTarget.dispose();
+    }
+    this.biomeEnvTarget = generateBiomeEnvironmentMap(this.renderer, config);
+    this.scene.environment = this.biomeEnvTarget.texture;
+    this.scene.environmentIntensity = config.id === 'volcanic' ? 0.92 : 1.08;
+
+    // Subtle per-biome bloom tuning (slightly richer glow in Volcanic & Tundra crystals)
+    this.bloomPass.strength =
+      config.id === 'volcanic' ? 0.42 : config.id === 'tundra' ? 0.34 : 0.3;
+    this.bloomPass.threshold = config.id === 'tundra' ? 0.92 : 0.86;
 
     const ctx: BiomeBuildContext = {
       root: this.biomeGroup,
@@ -243,7 +267,7 @@ export class ArenaScene {
   }
 
   public render(): void {
-    this.renderer.render(this.scene, this.camera);
+    this.composer.render();
   }
 
   public dispose(): void {
@@ -251,6 +275,15 @@ export class ArenaScene {
     window.removeEventListener('orientationchange', this.handleResize);
 
     this.clearBiome();
+    if (this.biomeEnvTarget) {
+      this.biomeEnvTarget.dispose();
+      this.biomeEnvTarget = null;
+    }
+    this.scene.environment = null;
+
+    this.composer.dispose();
+    this.composerTarget.dispose();
+
     for (const item of this.persistentDisposables) {
       item.dispose();
     }
@@ -364,28 +397,64 @@ export class ArenaScene {
   }
 
   private setupLighting(): void {
-    this.hemiLight = new THREE.HemisphereLight(0xa390c4, 0xd49b6a, 1.04);
+    this.hemiLight = new THREE.HemisphereLight(0xa390c4, 0xd49b6a, 1.12);
     this.scene.add(this.hemiLight);
 
-    this.dirLight = new THREE.DirectionalLight(0xffd28f, 1.58);
+    this.dirLight = new THREE.DirectionalLight(0xffd28f, 1.75);
     this.dirLight.position.set(26, 25, -20);
     this.dirLight.castShadow = true;
-    this.dirLight.shadow.mapSize.width = 1024;
-    this.dirLight.shadow.mapSize.height = 1024;
+    this.dirLight.shadow.mapSize.width = 2048;
+    this.dirLight.shadow.mapSize.height = 2048;
     this.dirLight.shadow.camera.near = 6;
-    this.dirLight.shadow.camera.far = 100;
-    const bound = 30;
+    this.dirLight.shadow.camera.far = 105;
+    const bound = 34;
     this.dirLight.shadow.camera.left = -bound;
     this.dirLight.shadow.camera.right = bound;
     this.dirLight.shadow.camera.top = bound;
     this.dirLight.shadow.camera.bottom = -bound;
-    this.dirLight.shadow.bias = -0.0007;
+    this.dirLight.shadow.bias = -0.00035;
+    this.dirLight.shadow.normalBias = 0.028;
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(0x8884cc, 0.54);
+    this.rimLight = new THREE.DirectionalLight(0x8884cc, 0.64);
     this.rimLight.position.set(-24, 15, 26);
     this.scene.add(this.rimLight);
+  }
+
+  private setupPostProcessing(): void {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const pixelRatio = Math.min(window.devicePixelRatio, 2);
+
+    // WebGL2 MSAA HalfFloat render target keeps edges anti-aliased & preserves HDR highlights for bloom
+    const isWebGL2 = this.renderer.capabilities.isWebGL2;
+    this.composerTarget = new THREE.WebGLRenderTarget(
+      Math.max(1, Math.floor(width * pixelRatio)),
+      Math.max(1, Math.floor(height * pixelRatio)),
+      {
+        type: THREE.HalfFloatType,
+        samples: isWebGL2 ? 4 : 0,
+      },
+    );
+
+    this.composer = new EffectComposer(this.renderer, this.composerTarget);
+    this.composer.setPixelRatio(pixelRatio);
+    this.composer.setSize(width, height);
+
+    const renderPass = new RenderPass(this.scene, this.camera);
+    this.composer.addPass(renderPass);
+
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(width, height),
+      0.32, // vibrant subtle glow on magic, weapons, embers, beacons & portals
+      0.55, // soft Nintendo/Zelda bloom radius
+      0.86, // threshold preserves bright sky/snow without blowing out highlights
+    );
+    this.composer.addPass(this.bloomPass);
+
+    const outputPass = new OutputPass();
+    this.composer.addPass(outputPass);
   }
 
   private buildSkyDome(): void {
@@ -460,9 +529,13 @@ export class ArenaScene {
   private readonly handleResize = (): void => {
     const width = window.innerWidth;
     const height = window.innerHeight;
+    const pixelRatio = Math.min(window.devicePixelRatio, 2);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
+    this.composer.setPixelRatio(pixelRatio);
+    this.composer.setSize(width, height);
+    this.bloomPass.setSize(width, height);
   };
 }
