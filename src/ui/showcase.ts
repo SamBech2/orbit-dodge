@@ -3,6 +3,7 @@ import {
   buildDuneRangerRig,
   buildEnemyRig,
   loadHeroGlbModel,
+  loadSunstonePillarRig,
   type CharacterRig,
 } from '../entities/models';
 import { PALETTE, SHOWCASE_ROSTER } from '../game/constants';
@@ -167,6 +168,22 @@ export class CharacterShowcase {
 
   private loadRigFor(id: ShowcaseCharacterId): void {
     this.clearCurrentRig();
+
+    if (id === 'sunstonePillar') {
+      this.camera.position.set(0, 2.75, 5.8);
+      this.camera.lookAt(0, 1.25, 0);
+      const targetIdx = this.currentIndex;
+      void loadSunstonePillarRig().then((propRig) => {
+        if (!propRig || !this.isOpen || this.currentIndex !== targetIdx) {
+          propRig?.dispose();
+          return;
+        }
+        this.clearCurrentRig();
+        this.currentRig = propRig;
+        this.turntable.add(propRig.root);
+      });
+      return;
+    }
 
     const rig =
       id === 'hero' ? buildDuneRangerRig() : buildEnemyRig(id);

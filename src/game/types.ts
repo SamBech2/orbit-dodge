@@ -9,7 +9,7 @@ export type EnemyKind =
   | 'acolyte'
   | 'warlord';
 
-export type ShowcaseCharacterId = 'hero' | EnemyKind;
+export type ShowcaseCharacterId = 'hero' | EnemyKind | 'sunstonePillar';
 
 export type UpgradeId =
   | 'fireRate'
@@ -38,7 +38,7 @@ export interface CharacterShowcaseEntry {
   id: ShowcaseCharacterId;
   name: string;
   role: string;
-  faction: 'Hero' | 'Desert Foe' | 'Desert Beast' | 'Mini-Boss';
+  faction: 'Hero' | 'Desert Foe' | 'Desert Beast' | 'Mini-Boss' | 'Arena Prop';
   accent: string;
   description: string;
   stats: string;

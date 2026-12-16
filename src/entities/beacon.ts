@@ -9,6 +9,7 @@ import {
   PALETTE,
 } from '../game/constants';
 import { getGlowSpriteTexture } from '../game/textures';
+import { loadSunstonePillarModel } from './models';
 
 export interface BeaconUpdateResult {
   playerInside: boolean;
@@ -33,6 +34,9 @@ export class SunstoneBeacon {
   private readonly beamMesh: THREE.Mesh;
   private readonly beamMat: THREE.MeshBasicMaterial;
   private readonly crystal: THREE.Mesh;
+  private readonly crystalHalo: THREE.Sprite;
+  private readonly pillarAnchor = new THREE.Group();
+  private pillarLoaded = false;
   private readonly shockwaveMesh: THREE.Mesh;
   private readonly shockwaveMat: THREE.MeshBasicMaterial;
 
@@ -101,7 +105,7 @@ export class SunstoneBeacon {
     this.beamMesh.position.y = 5;
     this.group.add(this.beamMesh);
 
-    // Floating sunstone crystal + luminous golden bloom aura
+    // Fallback floating sunstone crystal + luminous golden bloom aura
     const crystalGeo = new THREE.OctahedronGeometry(0.55, 0);
     const crystalMat = new THREE.MeshStandardMaterial({
       color: 0xffeba8,
@@ -121,11 +125,24 @@ export class SunstoneBeacon {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const crystalHalo = new THREE.Sprite(crystalHaloMat);
-    crystalHalo.scale.set(3.4, 3.4, 1);
-    this.crystal.add(crystalHalo);
+    this.crystalHalo = new THREE.Sprite(crystalHaloMat);
+    this.crystalHalo.scale.set(3.4, 3.4, 1);
+    this.crystal.add(this.crystalHalo);
 
     this.group.add(this.crystal);
+    this.group.add(this.pillarAnchor);
+
+    // Load custom Blender Sunstone Beacon Pillar GLB prop cleanly
+    void loadSunstonePillarModel().then((pillarModel) => {
+      if (!pillarModel) return;
+      this.pillarAnchor.add(pillarModel);
+      this.pillarLoaded = true;
+      this.crystal.visible = false;
+      this.crystal.remove(this.crystalHalo);
+      this.crystalHalo.position.set(0, 2.32, 0);
+      this.crystalHalo.scale.set(2.4, 2.4, 1);
+      this.pillarAnchor.add(this.crystalHalo);
+    });
 
     // Shockwave ring triggered on full charge
     const shockGeo = new THREE.RingGeometry(0.84, 1.0, 48);
@@ -221,8 +238,13 @@ export class SunstoneBeacon {
     this.chargeFill.scale.setScalar(Math.max(0.01, this.charge));
     this.chargeFillMat.opacity = this.triggered ? 0.5 : 0.36;
 
-    this.crystal.rotation.y += dt * (inside ? 3.5 : 1.5);
-    this.crystal.position.y = 2.6 + Math.sin(this.pulseTime * 3.2) * 0.28;
+    if (this.pillarLoaded) {
+      const haloScale = (inside ? 2.85 : 2.35) + Math.sin(this.pulseTime * 4.2) * 0.22;
+      this.crystalHalo.scale.set(haloScale, haloScale, 1);
+    } else {
+      this.crystal.rotation.y += dt * (inside ? 3.5 : 1.5);
+      this.crystal.position.y = 2.6 + Math.sin(this.pulseTime * 3.2) * 0.28;
+    }
 
     return { playerInside: inside, justCharged };
   }
