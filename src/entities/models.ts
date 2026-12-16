@@ -6,6 +6,7 @@ import {
   ENEMY_CONFIGS,
   HERO_MODEL_URL,
   PALETTE,
+  SUNSTONE_PILLAR_MODEL_URL,
 } from '../game/constants';
 import {
   getContactShadowTexture,
@@ -533,6 +534,82 @@ export async function loadHeroGlbModel(
   } catch {
     return null;
   }
+}
+
+/**
+ * Loads the Blender-authored Sunstone Beacon Pillar `.glb` prop from
+ * `public/assets/models/sunstone_pillar.glb` with real-world 1:1 scale
+ * (1.2m wide base, 2.5m tall, bottom-center origin at y = 0).
+ */
+export async function loadSunstonePillarModel(
+  url = SUNSTONE_PILLAR_MODEL_URL,
+): Promise<THREE.Group | null> {
+  try {
+    const res = await fetch(url, { method: 'HEAD' });
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') ?? '';
+    if (contentType.includes('text/html')) return null;
+
+    const gltfLoader = new GLTFLoader();
+    const gltf = await gltfLoader.loadAsync(url);
+
+    const root = new THREE.Group();
+    root.name = 'SunstoneBeaconPillarRoot';
+    const model = gltf.scene;
+    root.add(model);
+    enableShadows(root);
+    return root;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Loads the Sunstone Beacon Pillar `.glb` wrapped as a CharacterRig for
+ * interactive turntable inspection in the 3D Showcase modal.
+ */
+export async function loadSunstonePillarRig(
+  url = SUNSTONE_PILLAR_MODEL_URL,
+): Promise<CharacterRig | null> {
+  const modelRoot = await loadSunstonePillarModel(url);
+  if (!modelRoot) return null;
+
+  const root = new THREE.Group();
+  root.add(modelRoot);
+  addContactShadow(root, 0.72);
+
+  const haloMat = new THREE.SpriteMaterial({
+    map: getGlowSpriteTexture(),
+    color: 0xffd27a,
+    transparent: true,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const halo = new THREE.Sprite(haloMat);
+  halo.position.set(0, 2.32, 0);
+  halo.scale.set(1.6, 1.6, 1);
+  root.add(halo);
+
+  let pulseTime = 0;
+
+  return {
+    root,
+    updateAnim(moveSpeed: number, dt: number): void {
+      if (moveSpeed <= 0.01) return;
+      pulseTime += dt;
+      const pulse = 1 + Math.sin(pulseTime * 3.0) * 0.12;
+      halo.scale.set(1.6 * pulse, 1.6 * pulse, 1);
+      haloMat.opacity = 0.52 + Math.sin(pulseTime * 3.0) * 0.14;
+    },
+    setHitFlash(): void {
+      // Static prop has no hit flash
+    },
+    dispose(): void {
+      haloMat.dispose();
+      disposeObjectTree(root);
+    },
+  };
 }
 
 /**

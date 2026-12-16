@@ -57,6 +57,7 @@ export const PALETTE = {
 } as const;
 
 export const HERO_MODEL_URL = './assets/models/desert-warrior.glb';
+export const SUNSTONE_PILLAR_MODEL_URL = './assets/models/sunstone_pillar.glb';
 export const DRACO_DECODER_PATH =
   'https://www.gstatic.com/draco/versioned/decoders/1.5.7/';
 
@@ -339,6 +340,16 @@ export const SHOWCASE_ROSTER: CharacterShowcaseEntry[] = [
     description:
       'Towering crowned desert sovereign wielding twin bronze greataxes encircled by floating golden runic rings.',
     stats: 'HP 30+  •  Every 5 Waves  •  Golden Shard Hoard',
+  },
+  {
+    id: 'sunstonePillar',
+    name: 'Sunstone Pillar',
+    role: 'Arena Beacon Prop • Blender GLB',
+    faction: 'Arena Prop',
+    accent: '#E07A5F',
+    description:
+      'Low-poly hexagonal sandstone base plinth, tapered octagonal column with terracotta groove bands, and floating soft-gold crystal.',
+    stats: '1,036 Tris  •  59.4 KB GLB  •  1.2m × 2.5m',
   },
 ];
 
