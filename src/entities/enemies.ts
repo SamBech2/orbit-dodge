@@ -32,6 +32,8 @@ export interface EnemyUpdateCallbacks {
   onBossMaterialize?: () => void;
   onWarlordSlam?: (x: number, z: number, radius: number) => void;
   onWarlordSummon?: (x: number, z: number) => void;
+  onBossVortexPull?: (x: number, z: number, dt: number) => void;
+  onBossVolley?: (biomeId: BiomeId, phase2: boolean) => void;
   onVenomTick?: (enemy: EnemyEntity, damage: number) => void;
   onEliteMaterialize?: (x: number, z: number, affix: EliteAffix) => void;
   onVolatileDetonate?: (x: number, z: number, radius: number) => void;
@@ -254,10 +256,13 @@ export class EnemyManager {
     });
   }
 
-  public setBiome(biomeId: BiomeId, stageIndex = 0): void {
+  public setBiome(biomeId: BiomeId, stageIndex = 0, ascensionCycle = 1): void {
     this.biomeId = biomeId;
-    this.biomeDifficultyScale = 1 + Math.max(0, stageIndex) * 0.45;
-    this.biomeSpeedScale = 1 + Math.max(0, stageIndex) * 0.08;
+    const ascBoost = Math.max(0, ascensionCycle - 1);
+    this.biomeDifficultyScale =
+      (1 + Math.max(0, stageIndex) * 0.45) * (1 + ascBoost * 0.35);
+    this.biomeSpeedScale =
+      (1 + Math.max(0, stageIndex) * 0.08) * (1 + ascBoost * 0.06);
 
     if (biomeId === 'tundra') {
       this.acolyteShotMat.color.setHex(0x9effed);
@@ -334,6 +339,35 @@ export class EnemyManager {
       if (pending.isRealmBoss) return true;
     }
     return false;
+  }
+
+  /** Returns the primary active boss entity (Realm Boss preferred over Wave 5 Mini-Boss). */
+  public getActiveBoss(): EnemyEntity | null {
+    let fallback: EnemyEntity | null = null;
+    for (const enemy of this.enemies) {
+      if (enemy.hp <= 0) continue;
+      if (enemy.isRealmBoss) return enemy;
+      if (enemy.kind === 'warlord') fallback = enemy;
+    }
+    return fallback;
+  }
+
+  /** Human-readable signature attack name for the active biome's Lord. */
+  public getBossSignatureAttackName(biomeId = this.biomeId): string {
+    switch (biomeId) {
+      case 'tundra':
+        return 'Glacial Frost Fan';
+      case 'rainforest':
+        return 'Venom Spiral Barrage';
+      case 'alpine':
+        return 'Diving Cyclone Charge';
+      case 'volcanic':
+        return 'Caldera Magma Eruption';
+      case 'waterworld':
+        return 'Abyssal Vortex & Ink Sweep';
+      default:
+        return 'Solar Ring Axe-Slam';
+    }
   }
 
   public applyChill(enemy: EnemyEntity, duration = 2.8): void {
@@ -1099,50 +1133,167 @@ export class EnemyManager {
           }
         }
       } else if (e.kind === 'warlord') {
-        // Phase 2 trigger at 50% HP: summon a flanking pack of Dune Jackals
-        if (!e.summonTriggered && e.hp <= e.maxHp * 0.5) {
+        const phase2 = e.hp <= e.maxHp * 0.5;
+        // Phase 2 trigger at 50% HP: summon a flanking squad & enrage cadence
+        if (!e.summonTriggered && phase2) {
           e.summonTriggered = true;
-          e.popScale = 1.32;
-          this.spawnImpactRing(e.x, e.z, PALETTE.goldPickup, 6.2);
+          e.popScale = 1.35;
+          this.spawnImpactRing(e.x, e.z, PALETTE.goldPickup, 6.8);
           callbacks?.onWarlordSummon?.(e.x, e.z);
         }
 
-        // Periodic telegraphed radial axe-slam shockwave
-        const slamRadius = 6.8;
-        if (e.telegraphTimer > 0) {
-          e.telegraphTimer -= dt;
-          targetVx = 0;
-          targetVz = 0;
-          applyObstacleSteer = false;
-          const progress = Math.min(
-            1,
-            1 - e.telegraphTimer / Math.max(0.01, e.telegraphDuration),
-          );
-          if (e.slamCircle && e.slamFill) {
-            e.slamCircle.visible = true;
-            e.slamFill.visible = true;
-            e.slamCircle.position.set(e.x, 0.08, e.z);
-            e.slamFill.position.set(e.x, 0.07, e.z);
-            e.slamCircle.scale.setScalar(slamRadius);
-            e.slamFill.scale.setScalar(Math.max(0.15, slamRadius * progress));
-          }
-          if (e.telegraphTimer <= 0) {
-            if (e.slamCircle) e.slamCircle.visible = false;
-            if (e.slamFill) e.slamFill.visible = false;
-            e.rig.triggerAttack?.();
-            e.popScale = 1.28;
-            e.attackCooldown = 6.2;
-            this.spawnImpactRing(e.x, e.z, 0xff5a54, slamRadius + 0.6);
-            this.spawnImpactRing(e.x, e.z, PALETTE.goldPickup, slamRadius * 0.72);
-            callbacks?.onWarlordSlam?.(e.x, e.z, slamRadius);
+        const cooldownScale = phase2 ? 0.78 : 1.0;
+
+        if (this.biomeId === 'alpine') {
+          // Royal Storm Griffin: telegraphed Diving Cyclone Charge + lightning cross-burst
+          if (e.telegraphTimer > 0) {
+            e.telegraphTimer -= dt;
+            targetVx = 0;
+            targetVz = 0;
+            applyObstacleSteer = false;
+            faceAimDir = true;
+            this.updateTelegraphStripe(e, 13.5, 2.3);
+            if (e.telegraphTimer <= 0) {
+              if (e.aimLine) e.aimLine.visible = false;
+              e.lungeTimer = 0.62;
+              e.attackCooldown = 4.9 * cooldownScale;
+              e.popScale = 1.3;
+              e.rig.triggerAttack?.();
+              this.spawnImpactRing(e.x, e.z, 0x72d4ff, 4.6);
+              callbacks?.onBossVolley?.('alpine', phase2);
+            }
+          } else if (e.lungeTimer > 0) {
+            e.lungeTimer -= dt;
+            applyObstacleSteer = false;
+            faceAimDir = true;
+            targetVx = e.aimDirX * e.speed * 4.4;
+            targetVz = e.aimDirZ * e.speed * 4.4;
+            if (e.lungeTimer <= 0) {
+              // Lightning star burst at the end of the dive
+              const boltCount = phase2 ? 8 : 4;
+              const baseAngle = Math.atan2(e.aimDirZ, e.aimDirX) + Math.PI / 4;
+              for (let k = 0; k < boltCount; k++) {
+                const a = baseAngle + (k / boltCount) * Math.PI * 2;
+                this.fireBossBolt(e.x, e.z, Math.cos(a), Math.sin(a), 12.6, 2.2);
+              }
+              this.spawnImpactRing(e.x, e.z, 0x72d4ff, 5.4);
+              callbacks?.onWarlordSlam?.(e.x, e.z, 4.8);
+            }
+          } else {
+            e.attackCooldown -= dt;
+            if (e.attackCooldown <= 0 && dist < 17.5) {
+              e.telegraphDuration = phase2 ? 0.85 : 1.0;
+              e.telegraphTimer = e.telegraphDuration;
+              e.aimDirX = dirX;
+              e.aimDirZ = dirZ;
+              if (e.aimLine) e.aimLine.visible = true;
+            }
           }
         } else {
-          e.attackCooldown -= dt;
-          if (e.attackCooldown <= 0 && dist < 11.0) {
-            e.telegraphDuration = 1.15;
-            e.telegraphTimer = 1.15;
-            if (e.slamCircle) e.slamCircle.visible = true;
-            if (e.slamFill) e.slamFill.visible = true;
+          // Radial/Signature telegraph + biome-specific payoff
+          const slamRadius =
+            this.biomeId === 'volcanic'
+              ? 7.4
+              : this.biomeId === 'rainforest'
+                ? 5.8
+                : 6.8;
+          if (e.telegraphTimer > 0) {
+            e.telegraphTimer -= dt;
+            targetVx = 0;
+            targetVz = 0;
+            applyObstacleSteer = false;
+            faceAimDir = true;
+            const progress = Math.min(
+              1,
+              1 - e.telegraphTimer / Math.max(0.01, e.telegraphDuration),
+            );
+            if (e.slamCircle && e.slamFill) {
+              e.slamCircle.visible = true;
+              e.slamFill.visible = true;
+              e.slamCircle.position.set(e.x, 0.08, e.z);
+              e.slamFill.position.set(e.x, 0.07, e.z);
+              e.slamCircle.scale.setScalar(slamRadius);
+              e.slamFill.scale.setScalar(Math.max(0.15, slamRadius * progress));
+            }
+
+            // Waterworld Abyssal Kraken pulls the player inward during windup (dash breaks free)
+            if (this.biomeId === 'waterworld') {
+              callbacks?.onBossVortexPull?.(e.x, e.z, dt);
+            }
+
+            if (e.telegraphTimer <= 0) {
+              if (e.slamCircle) e.slamCircle.visible = false;
+              if (e.slamFill) e.slamFill.visible = false;
+              e.rig.triggerAttack?.();
+              e.popScale = 1.28;
+              e.attackCooldown = 5.8 * cooldownScale;
+
+              const aimAngle = Math.atan2(dirZ, dirX);
+              if (this.biomeId === 'tundra') {
+                // Ancient Frost Giant Ymir: Glacial Stomp + aimed 5/7-shard Frost Spike Fan
+                const fanCount = phase2 ? 7 : 5;
+                const spread = phase2 ? 0.96 : 0.78;
+                for (let k = 0; k < fanCount; k++) {
+                  const t = fanCount > 1 ? k / (fanCount - 1) - 0.5 : 0;
+                  const a = aimAngle + t * spread;
+                  this.fireBossBolt(e.x, e.z, Math.cos(a), Math.sin(a), 12.8, 2.3);
+                }
+                this.spawnImpactRing(e.x, e.z, 0x8ef5ff, slamRadius + 0.6);
+              } else if (this.biomeId === 'rainforest') {
+                // Quetzal Canopy Dragon: Venom Spiral Barrage (dual-speed toxic burst)
+                const boltCount = phase2 ? 14 : 10;
+                const spinOffset = e.behaviorPhase * 1.4;
+                for (let k = 0; k < boltCount; k++) {
+                  const a = spinOffset + (k / boltCount) * Math.PI * 2;
+                  const spd = k % 2 === 0 ? 11.4 : 8.6;
+                  this.fireBossBolt(e.x, e.z, Math.cos(a), Math.sin(a), spd, 2.5);
+                }
+                this.spawnImpactRing(e.x, e.z, 0x52f28e, slamRadius + 0.5);
+              } else if (this.biomeId === 'volcanic') {
+                // Inferno Magma Dragon: Caldera Eruption + aimed magma fan + outer ring
+                const boltCount = phase2 ? 10 : 6;
+                for (let k = 0; k < boltCount; k++) {
+                  const a = aimAngle + (k / boltCount) * Math.PI * 2;
+                  this.fireBossBolt(e.x, e.z, Math.cos(a), Math.sin(a), 11.2, 2.4);
+                }
+                this.spawnImpactRing(e.x, e.z, 0xff5a2a, slamRadius + 1.0);
+              } else if (this.biomeId === 'waterworld') {
+                // Abyssal Kraken: Rotating Ink Sweep volley + tidal slam
+                const boltCount = phase2 ? 12 : 8;
+                const twist = e.behaviorPhase * 0.9;
+                for (let k = 0; k < boltCount; k++) {
+                  const a = twist + (k / boltCount) * Math.PI * 2;
+                  this.fireBossBolt(e.x, e.z, Math.cos(a), Math.sin(a), 10.6, 2.6);
+                }
+                this.spawnImpactRing(e.x, e.z, 0x4df0e2, slamRadius + 0.8);
+              } else {
+                // Desert Pharaoh Warlord: Solar Axe-Slam + 8/12-way Sun-Ring Volley
+                const boltCount = phase2 ? 12 : 8;
+                for (let k = 0; k < boltCount; k++) {
+                  const a = aimAngle + (k / boltCount) * Math.PI * 2;
+                  this.fireBossBolt(e.x, e.z, Math.cos(a), Math.sin(a), 10.8, 2.4);
+                }
+                this.spawnImpactRing(e.x, e.z, 0xff5a54, slamRadius + 0.6);
+              }
+
+              this.spawnImpactRing(e.x, e.z, PALETTE.goldPickup, slamRadius * 0.72);
+              callbacks?.onBossVolley?.(this.biomeId, phase2);
+              callbacks?.onWarlordSlam?.(e.x, e.z, slamRadius);
+            }
+          } else {
+            e.attackCooldown -= dt;
+            const triggerRange =
+              this.biomeId === 'tundra' || this.biomeId === 'rainforest'
+                ? 14.5
+                : 11.5;
+            if (e.attackCooldown <= 0 && dist < triggerRange) {
+              e.telegraphDuration = phase2 ? 0.95 : 1.15;
+              e.telegraphTimer = e.telegraphDuration;
+              e.aimDirX = dirX;
+              e.aimDirZ = dirZ;
+              if (e.slamCircle) e.slamCircle.visible = true;
+              if (e.slamFill) e.slamFill.visible = true;
+            }
           }
         }
       }
@@ -1408,9 +1559,14 @@ export class EnemyManager {
     rig.root.position.set(x, 0, z);
     this.scene.add(rig.root);
 
-    // Directional ground telegraph stripe for Acolyte, Scorpion & Juggernaut
+    // Directional ground telegraph stripe for Acolyte, Scorpion, Juggernaut & Warlord
     let aimLine: THREE.Mesh | null = null;
-    if (kind === 'acolyte' || kind === 'scorpion' || kind === 'juggernaut') {
+    if (
+      kind === 'acolyte' ||
+      kind === 'scorpion' ||
+      kind === 'juggernaut' ||
+      kind === 'warlord'
+    ) {
       const acolyteColor =
         this.biomeId === 'rainforest'
           ? 0x52f28e
@@ -1422,9 +1578,11 @@ export class EnemyManager {
       const lineColor =
         kind === 'acolyte'
           ? acolyteColor
-          : kind === 'scorpion'
-            ? 0xff4942
-            : PALETTE.goldPickup;
+          : kind === 'warlord'
+            ? 0x72d4ff
+            : kind === 'scorpion'
+              ? 0xff4942
+              : PALETTE.goldPickup;
       const lineMat = new THREE.MeshBasicMaterial({
         color: lineColor,
         transparent: true,
@@ -1701,6 +1859,31 @@ export class EnemyManager {
       vz: e.aimDirZ * speed,
       radius: 0.28,
       life: 2.3,
+    });
+  }
+
+  private fireBossBolt(
+    x: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    speed: number,
+    life: number,
+  ): void {
+    const mesh = new THREE.Mesh(this.acolyteShotGeo, this.acolyteShotMat);
+    mesh.position.set(x, 1.15, z);
+    mesh.scale.setScalar(1.32);
+    mesh.castShadow = true;
+    this.scene.add(mesh);
+
+    this.enemyProjectiles.push({
+      mesh,
+      x,
+      z,
+      vx: dirX * speed,
+      vz: dirZ * speed,
+      radius: 0.34,
+      life,
     });
   }
 

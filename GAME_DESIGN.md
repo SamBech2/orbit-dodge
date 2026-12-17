@@ -168,3 +168,23 @@ Catalogs and carryover logic live in `src/game/relics.ts`, wired across `src/ent
 4. **Relic Chest & Elite Pacing Balance:**
    - Tightened Elite spawn rates (`5%` base + `0.8%`/wave + `1.5%`/realm, cap `14%`) and capped Elite bonus Relic Chests to **at most 1 per realm** (after `8` Elite kills in that realm), alongside the guaranteed Wave 5 Mini-Boss chest (max **2 Relic Chests per realm**, pacing our 10-Relic pool cleanly across a full 6-realm run).
    - Opening a Relic Chest grants **1 clean Passive Relic draft** without forcing a back-to-back upgrade modal (falling back to 1 bonus upgrade if all 10 Relics are already owned).
+
+## v16 Sprint 4 — Boss Identity, Endless Ascension & Sunstone Shrine (`feat/v16-boss-identity-endless`)
+
+1. **Dedicated Biome Lord Boss Health Bar & 6 Signature Attack Patterns (`src/entities/enemies.ts`, `src/ui/hud.ts`, `src/game/engine.ts`):**
+   - Top-center Boss HUD bar (`#boss-hud`) displays the active Wave 5 Mini-Boss or Wave 10 Realm Lord name, phase label, signature move tag, live HP readout, and a **50% Phase II notch** that shifts to crimson-gold when enraged.
+   - Each Biome Lord executes a distinct signature attack with Phase II escalation (`<= 50% HP`, `22%` faster cooldowns + enlarged volleys + flanking squad summon):
+     - **Desert (Pharaoh Warlord):** *Solar Ring Axe-Slam* — radial slam + 8-way (Phase II: 12-way) sun-bolt ring.
+     - **Tundra (Ancient Frost Giant Ymir):** *Glacial Frost Fan* — radial stomp + aimed 5-shard (Phase II: 7-shard) frost fan.
+     - **Rainforest (Quetzal Canopy Dragon):** *Venom Spiral Barrage* — dual-speed 10-bolt (Phase II: 14-bolt) toxic spiral volley.
+     - **Alpine (Royal Storm Griffin):** *Diving Cyclone Charge* — telegraphed high-speed aerial dive lane ending in a 4-way (Phase II: 8-way) lightning star burst.
+     - **Volcanic (Inferno Magma Dragon):** *Caldera Magma Eruption* — oversized radial blast + 6-way (Phase II: 10-way) magma barrage.
+     - **Waterworld (Abyssal Kraken):** *Abyssal Vortex & Ink Sweep* — draws the player inward during telegraph windup (dash breaks free) before unleashing a rotating 8-way (Phase II: 12-way) ink burst.
+2. **Endless Ascension Loop (`src/game/engine.ts`, `src/ui/hud.ts`, `index.html`):**
+   - Conquering all 6 realms unlocks **Enter Endless Ascension** on the Grand Victory screen, launching Ascension Cycle 2+ with a freshly shuffled 6-realm sequence, full build/Relic carryover, escalating enemy HP (`+35%`/cycle) & speed (`+6%`/cycle), `+50%` score bonus per cycle, and `ASC N` HUD tags.
+3. **Sunstone Shrine Meta-Progression & Career Records (`src/game/meta.ts`, `src/ui/hud.ts`):**
+   - Persists lifetime career telemetry (`localStorage`: total runs, foes slain, bosses felled, realms cleared, max Ascension, best combo, and **Sunstone Essence** earned each run).
+   - **4 Permanent 3-Rank Shrine Blessings** purchasable from the Start Screen's **Sunstone Shrine** modal: *Merchant's Dice* (`+1` reroll/realm), *Solar Edge* (`+4%` base crit), *Sands of Swiftness* (`+4%` speed & dash recharge), and *Sunstone Fortune* (`+10%` XP & score gain).
+4. **End-of-Run Telemetry Summary (`src/ui/hud.ts`, `index.html`):**
+   - Game Over and Grand Victory screens display Foes Slain, Bosses Felled, Peak Combo, Earned Sunstone Essence, and your collected Passive Relics.
+

@@ -1756,3 +1756,315 @@ body,
   color: #f49eff;
   text-shadow: 0 0 10px rgba(217, 70, 239, 0.72), 0 2px 8px rgba(24, 15, 22, 0.92);
 }
+
+/* ------------------------------------------------------------------ */
+/* Sprint 4 — Boss Health Bar, Sunstone Shrine & Run Telemetry         */
+/* ------------------------------------------------------------------ */
+.boss-hud {
+  width: min(460px, 84vw);
+  margin: 8px auto 0;
+  padding: 9px 14px 10px;
+  border-radius: 14px;
+  background: rgba(28, 19, 28, 0.86);
+  border: 1.5px solid rgba(245, 202, 115, 0.62);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 26px rgba(10, 5, 14, 0.52);
+  pointer-events: none;
+}
+
+.boss-hud.realm-boss {
+  border-color: var(--biome-accent, #f5ca73);
+  box-shadow: 0 0 24px rgba(245, 202, 115, 0.25), 0 10px 26px rgba(10, 5, 14, 0.55);
+}
+
+.boss-hud.phase2 {
+  border-color: #ff6b63;
+  box-shadow: 0 0 24px rgba(255, 90, 84, 0.42), 0 10px 26px rgba(10, 5, 14, 0.55);
+}
+
+.boss-hud-header,
+.boss-hud-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.boss-hud-name {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 0.86rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fff6de;
+}
+
+.boss-hud-sub {
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #f5ca73;
+}
+
+.boss-hud.phase2 .boss-hud-sub {
+  color: #ff8e84;
+}
+
+.boss-hud-track {
+  position: relative;
+  height: 11px;
+  margin: 6px 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(245, 202, 115, 0.28);
+}
+
+.boss-hud-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff7e5f, #f5ca73);
+  transition: width 0.12s linear;
+}
+
+.boss-hud.phase2 .boss-hud-fill {
+  background: linear-gradient(90deg, #e11d48, #fb7185, #fbbf24);
+}
+
+.boss-hud-notch {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  background: rgba(255, 248, 226, 0.72);
+  transform: translateX(-50%);
+}
+
+.boss-hud-skill {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--sand-muted);
+}
+
+.boss-hud-hp {
+  font-size: 0.68rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #fff2cc;
+}
+
+.shrine-panel {
+  max-width: 640px;
+}
+
+.shrine-badge {
+  background: linear-gradient(135deg, #d97706, #f5ca73);
+  color: #1f131b;
+}
+
+.shrine-essence-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: rgba(96, 66, 30, 0.36);
+  border: 1px solid rgba(245, 202, 115, 0.45);
+}
+
+.shrine-essence-label {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--sand-muted);
+}
+
+.shrine-essence-value {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 1.12rem;
+  color: #ffe8a3;
+}
+
+.shrine-career-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.shrine-stat {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(24, 17, 25, 0.62);
+  border: 1px solid rgba(245, 202, 115, 0.18);
+  text-align: center;
+}
+
+.shrine-stat-label {
+  display: block;
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sand-muted);
+}
+
+.shrine-stat-value {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.94rem;
+  color: var(--ivory);
+}
+
+.shrine-blessings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.shrine-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 13px;
+  background: rgba(34, 24, 36, 0.85);
+  border: 1.5px solid color-mix(in srgb, var(--accent, #f5ca73) 42%, transparent);
+  text-align: left;
+}
+
+.shrine-card.maxed {
+  border-color: rgba(245, 202, 115, 0.72);
+  background: rgba(58, 42, 32, 0.68);
+}
+
+.shrine-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.shrine-card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shrine-card-icon {
+  font-size: 1.05rem;
+}
+
+.shrine-card-title {
+  font-size: 0.84rem;
+  color: var(--ivory);
+}
+
+.shrine-rank-pill {
+  font-size: 0.64rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffe8a3;
+}
+
+.shrine-card-desc {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.38;
+  color: var(--sand-muted);
+  flex: 1;
+}
+
+.shrine-buy-btn {
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 202, 115, 0.35);
+  background: rgba(56, 40, 48, 0.75);
+  color: var(--sand-muted);
+  font-weight: 800;
+  font-size: 0.76rem;
+  letter-spacing: 0.05em;
+  cursor: not-allowed;
+}
+
+.shrine-buy-btn.affordable {
+  background: linear-gradient(135deg, #e07a5f, #f5ca73);
+  color: #201218;
+  border-color: #fff2cc;
+  cursor: pointer;
+}
+
+.shrine-buy-btn.affordable:hover {
+  filter: brightness(1.06);
+}
+
+.run-telemetry {
+  margin: 10px 0 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.telemetry-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.telemetry-chip {
+  padding: 7px 6px;
+  border-radius: 10px;
+  background: rgba(26, 18, 28, 0.66);
+  border: 1px solid rgba(245, 202, 115, 0.18);
+  text-align: center;
+}
+
+.telemetry-chip.essence {
+  background: rgba(96, 66, 30, 0.42);
+  border-color: rgba(245, 202, 115, 0.56);
+}
+
+.telemetry-label {
+  display: block;
+  font-size: 0.58rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sand-muted);
+}
+
+.telemetry-value {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.84rem;
+  color: var(--ivory);
+}
+
+.telemetry-chip.essence .telemetry-value {
+  color: #ffe8a3;
+}
+
+.telemetry-relics {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+@media (max-width: 640px) {
+  .shrine-blessings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .shrine-career-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .telemetry-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
