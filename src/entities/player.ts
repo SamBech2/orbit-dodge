@@ -41,6 +41,7 @@ import type {
   DefenseStyle,
   InputVector,
   RelicId,
+  ShrineBonuses,
   UpgradeId,
   UpgradeLevels,
   WeaponEvolutions,
@@ -294,6 +295,12 @@ export class Player {
   private novaAnimTimer = 0;
   private novaAnimRadius = 5.5;
   private wasFlashing = false;
+  private shrineBonuses: ShrineBonuses = {
+    extraRerolls: 0,
+    bonusCritChance: 0,
+    speedAndDashMult: 1,
+    xpAndScoreMult: 1,
+  };
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -1003,6 +1010,28 @@ export class Player {
     this.triggerPop(1.18);
   }
 
+  public setShrineBonuses(bonuses: ShrineBonuses): void {
+    this.shrineBonuses = { ...bonuses };
+  }
+
+  /** Gently pulls the player (e.g. Abyssal Kraken vortex) unless currently dashing. */
+  public applyExternalPull(dx: number, dz: number): void {
+    if (this.dashTimer > 0) return;
+    this.position.x += dx;
+    this.position.z += dz;
+    resolveArenaStaticCollisions(this.position, this.radius);
+    const maxR = ARENA_RADIUS - this.radius;
+    const distSq =
+      this.position.x * this.position.x + this.position.z * this.position.z;
+    if (distSq > maxR * maxR) {
+      const dist = Math.sqrt(distSq);
+      this.position.x = (this.position.x / dist) * maxR;
+      this.position.z = (this.position.z / dist) * maxR;
+    }
+    this.group.position.x = this.position.x;
+    this.group.position.z = this.position.z;
+  }
+
   public getMoveSpeed(): number {
     const surgeMult = this.speedSurgeTimer > 0 ? LOTUS_SPEED_SURGE_MULT : 1;
     const masteryMult = 1 + this.realmMasteryStacks * 0.06;
@@ -1010,6 +1039,7 @@ export class Player {
       PLAYER_BASE_SPEED *
       (1 + this.upgrades.moveSpeed * 0.14) *
       masteryMult *
+      this.shrineBonuses.speedAndDashMult *
       surgeMult
     );
   }
@@ -1065,10 +1095,11 @@ export class Player {
   public getCritChance(): number {
     const relicBonus = this.relics.has('glassSunstone') ? 0.12 : 0;
     return Math.min(
-      0.75,
+      0.8,
       BASE_CRIT_CHANCE +
         this.upgrades.critChance * CRIT_CHANCE_PER_LEVEL +
-        relicBonus,
+        relicBonus +
+        this.shrineBonuses.bonusCritChance,
     );
   }
 
@@ -1084,11 +1115,13 @@ export class Player {
 
   public getDashCooldown(): number {
     const relicMult = this.relics.has('chronoCompass') ? 0.7 : 1;
+    const shrineMult = 1 / Math.max(1, this.shrineBonuses.speedAndDashMult);
     return Math.max(
-      DASH_MIN_COOLDOWN * relicMult,
+      DASH_MIN_COOLDOWN * relicMult * shrineMult,
       DASH_BASE_COOLDOWN *
         (1 - this.upgrades.moveSpeed * DASH_COOLDOWN_PER_MOVE_LEVEL) *
-        relicMult,
+        relicMult *
+        shrineMult,
     );
   }
 

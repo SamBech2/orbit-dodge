@@ -5,6 +5,10 @@ import {
 } from '../game/biomes';
 import { UPGRADE_CATALOG } from '../game/constants';
 import {
+  SHRINE_BLESSINGS,
+  getNextBlessingCost,
+} from '../game/meta';
+import {
   BIOME_APEX_EVOLUTIONS,
   BIOME_UPGRADE_CATALOG,
   RELIC_MAP,
@@ -13,9 +17,12 @@ import {
 import type {
   BiomeId,
   HudSnapshot,
+  MetaProgress,
   RelicId,
   RelicOption,
+  RunSummary,
   ScreenPoint,
+  ShrineBlessingId,
   UpgradeId,
   UpgradeLevels,
   UpgradeModalActions,
@@ -25,6 +32,8 @@ import type {
 export interface HudCallbacks {
   onStart: () => void;
   onRestart: () => void;
+  onEnterEndless: () => void;
+  onPurchaseBlessing: (id: ShrineBlessingId) => void;
   onPauseToggle: () => void;
   onReturnToMenu: () => void;
   onMuteToggle: () => void;
@@ -87,6 +96,12 @@ export class HudController {
   private readonly comboPill: HTMLElement;
   private readonly comboLabel: HTMLElement;
   private readonly comboFill: HTMLElement;
+  private readonly bossHud: HTMLElement;
+  private readonly bossHudName: HTMLElement;
+  private readonly bossHudSub: HTMLElement;
+  private readonly bossHudFill: HTMLElement;
+  private readonly bossHudSkill: HTMLElement;
+  private readonly bossHudHp: HTMLElement;
   private readonly portalBanner: HTMLElement;
   private readonly portalArrow: HTMLElement;
   private readonly beaconBanner: HTMLElement;
@@ -108,6 +123,11 @@ export class HudController {
   private readonly startScreen: HTMLElement;
   private readonly biomeSelector: HTMLElement;
   private readonly startBestLabel: HTMLElement;
+  private readonly shrineOpenBtn: HTMLButtonElement;
+  private readonly shrineModal: HTMLElement;
+  private readonly shrineEssenceValue: HTMLElement;
+  private readonly shrineCareerStats: HTMLElement;
+  private readonly shrineBlessingsGrid: HTMLElement;
 
   private readonly biomeClearScreen: HTMLElement;
   private readonly biomeClearNameLabel: HTMLElement;
@@ -127,6 +147,8 @@ export class HudController {
   private readonly victoryBestLabel: HTMLElement;
   private readonly victoryTimeLabel: HTMLElement;
   private readonly victoryLevelLabel: HTMLElement;
+  private readonly victoryTelemetry: HTMLElement;
+  private readonly victoryEndlessBtn: HTMLButtonElement;
 
   private readonly gameOverScreen: HTMLElement;
   private readonly gameOverTitleLabel: HTMLElement;
@@ -134,6 +156,7 @@ export class HudController {
   private readonly finalBestLabel: HTMLElement;
   private readonly finalTimeLabel: HTMLElement;
   private readonly finalWaveLabel: HTMLElement;
+  private readonly gameOverTelemetry: HTMLElement;
 
   private readonly upgradeModal: HTMLElement;
   private readonly upgradeModalEyebrow: HTMLElement;
@@ -152,6 +175,8 @@ export class HudController {
   private currentRelicOptions: RelicOption[] = [];
   private modalMode: 'upgrade' | 'relic' = 'upgrade';
   private isUpgradeModalOpen = false;
+  private isShrineModalOpen = false;
+  private lastMetaSig = '';
   private modalUnlockAt = 0;
   private lastPhase: HudSnapshot['phase'] | null = null;
   private activeBiomeId: BiomeId = 'desert';
@@ -177,6 +202,12 @@ export class HudController {
     this.comboPill = this.requireEl('combo-pill');
     this.comboLabel = this.requireEl('combo-label');
     this.comboFill = this.requireEl('combo-fill');
+    this.bossHud = this.requireEl('boss-hud');
+    this.bossHudName = this.requireEl('boss-hud-name');
+    this.bossHudSub = this.requireEl('boss-hud-sub');
+    this.bossHudFill = this.requireEl('boss-hud-fill');
+    this.bossHudSkill = this.requireEl('boss-hud-skill');
+    this.bossHudHp = this.requireEl('boss-hud-hp');
     this.portalBanner = this.requireEl('portal-banner');
     this.portalArrow = this.requireEl('portal-arrow');
     this.beaconBanner = this.requireEl('beacon-banner');
@@ -198,6 +229,11 @@ export class HudController {
     this.startScreen = this.requireEl('start-screen');
     this.biomeSelector = this.requireEl('biome-selector');
     this.startBestLabel = this.requireEl('start-best-score');
+    this.shrineOpenBtn = this.requireEl('shrine-open-btn') as HTMLButtonElement;
+    this.shrineModal = this.requireEl('shrine-modal');
+    this.shrineEssenceValue = this.requireEl('shrine-essence-value');
+    this.shrineCareerStats = this.requireEl('shrine-career-stats');
+    this.shrineBlessingsGrid = this.requireEl('shrine-blessings-grid');
 
     this.biomeClearScreen = this.requireEl('biome-clear-screen');
     this.biomeClearNameLabel = this.requireEl('biome-clear-name');
@@ -217,6 +253,10 @@ export class HudController {
     this.victoryBestLabel = this.requireEl('victory-best');
     this.victoryTimeLabel = this.requireEl('victory-time');
     this.victoryLevelLabel = this.requireEl('victory-level');
+    this.victoryTelemetry = this.requireEl('victory-telemetry');
+    this.victoryEndlessBtn = this.requireEl(
+      'victory-endless-btn',
+    ) as HTMLButtonElement;
 
     this.gameOverScreen = this.requireEl('gameover-screen');
     this.gameOverTitleLabel = this.requireEl('gameover-title');
@@ -224,6 +264,7 @@ export class HudController {
     this.finalBestLabel = this.requireEl('final-best');
     this.finalTimeLabel = this.requireEl('final-time');
     this.finalWaveLabel = this.requireEl('final-wave');
+    this.gameOverTelemetry = this.requireEl('gameover-telemetry');
 
     this.upgradeModal = this.requireEl('upgrade-modal');
     this.upgradeModalEyebrow = this.requireEl('upgrade-modal-eyebrow');
@@ -247,9 +288,18 @@ export class HudController {
     });
 
     this.requireEl('start-btn').addEventListener('click', () => {
+      this.closeShrineModal();
       this.callbacks.onStart();
     });
+    this.shrineOpenBtn.addEventListener('click', () => {
+      this.isShrineModalOpen = true;
+      this.shrineModal.classList.remove('hidden');
+    });
+    this.requireEl('shrine-close-btn').addEventListener('click', () => {
+      this.closeShrineModal();
+    });
     this.requireEl('showcase-open-btn').addEventListener('click', () => {
+      this.closeShrineModal();
       this.callbacks.onOpenShowcase();
     });
     this.requireEl('restart-btn').addEventListener('click', () => {
@@ -270,10 +320,13 @@ export class HudController {
     this.requireEl('next-biome-btn').addEventListener('click', () => {
       this.callbacks.onAdvanceBiome();
     });
+    this.victoryEndlessBtn.addEventListener('click', () => {
+      this.callbacks.onEnterEndless();
+    });
     this.requireEl('victory-restart-btn').addEventListener('click', () => {
       this.callbacks.onRestart();
     });
-    this.requireEl('victory-endless-btn').addEventListener('click', () => {
+    this.requireEl('victory-menu-btn').addEventListener('click', () => {
       this.callbacks.onReturnToMenu();
     });
     this.pauseBtn.addEventListener('click', () => {
@@ -526,10 +579,13 @@ export class HudController {
       if (snapshot.phase !== 'levelup') {
         this.hideUpgradeModal();
       }
+      if (snapshot.phase !== 'start') {
+        this.closeShrineModal();
+      }
       if (snapshot.phase === 'start') {
         this.startBestLabel.textContent =
           snapshot.bestScore > 0
-            ? `Best Score: ${snapshot.bestScore.toLocaleString()}`
+            ? `Best Score: ${snapshot.bestScore.toLocaleString()} • ✦ ${snapshot.metaProgress.essence.toLocaleString()} Essence`
             : 'No runs yet — pick a realm and enter the arena';
       }
       if (snapshot.phase === 'biomeClear') {
@@ -547,7 +603,26 @@ export class HudController {
         this.finalBestLabel.textContent = snapshot.bestScore.toLocaleString();
         this.finalTimeLabel.textContent = formatTime(snapshot.elapsedSeconds);
         const tag = getShortBiomeTag(snapshot.biomeId, snapshot.biomeName);
-        this.finalWaveLabel.textContent = `${tag} • Wave ${snapshot.wave}`;
+        const ascPrefix =
+          snapshot.ascensionCycle > 1 ? `ASC ${snapshot.ascensionCycle} • ` : '';
+        this.finalWaveLabel.textContent = `${ascPrefix}${tag} • Wave ${snapshot.wave}`;
+        this.renderRunTelemetry(
+          this.gameOverTelemetry,
+          snapshot.runSummary,
+          snapshot.relics,
+        );
+      }
+    }
+
+    // Keep Sunstone Shrine button & modal synced with persistent Essence / Blessings
+    const meta = snapshot.metaProgress;
+    const metaSig = `${meta.essence}|${meta.totalRuns}|${meta.totalKills}|${meta.totalBossesSlain}|${meta.realmsClearedTotal}|${meta.highestAscension}|${meta.bestCombo}|${Object.values(meta.blessings).join(',')}`;
+    if (metaSig !== this.lastMetaSig) {
+      this.lastMetaSig = metaSig;
+      this.shrineOpenBtn.textContent = `✦ Sunstone Shrine (${meta.essence.toLocaleString()})`;
+      this.renderShrineModal(meta);
+      if (snapshot.phase === 'start' && snapshot.bestScore > 0) {
+        this.startBestLabel.textContent = `Best Score: ${snapshot.bestScore.toLocaleString()} • ✦ ${meta.essence.toLocaleString()} Essence`;
       }
     }
 
@@ -596,11 +671,13 @@ export class HudController {
     this.dashFill.style.transform = `scaleY(${dashRatio.toFixed(3)})`;
 
     const biomeTag = getShortBiomeTag(snapshot.biomeId, snapshot.biomeName);
+    const ascTag =
+      snapshot.ascensionCycle > 1 ? `ASC ${snapshot.ascensionCycle} • ` : '';
     this.waveLabel.textContent = snapshot.wave10BossActive
-      ? `${biomeTag} • WAVE 10 BOSS`
+      ? `${ascTag}${biomeTag} • WAVE 10 BOSS`
       : snapshot.wave <= 10
-        ? `${biomeTag} • WAVE ${snapshot.wave}/10`
-        : `${biomeTag} • WAVE ${snapshot.wave}`;
+        ? `${ascTag}${biomeTag} • WAVE ${snapshot.wave}/10`
+        : `${ascTag}${biomeTag} • WAVE ${snapshot.wave}`;
     this.waveLabel.classList.toggle('boss', snapshot.wave10BossActive);
 
     this.scoreLabel.textContent = snapshot.score.toLocaleString();
@@ -625,6 +702,23 @@ export class HudController {
     }
 
     const isPlaying = snapshot.phase === 'playing';
+
+    // Sprint 4: Dedicated Top-Center Biome Lord Health Bar
+    if (isPlaying && snapshot.activeBoss) {
+      const boss = snapshot.activeBoss;
+      const pct = Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100));
+      this.bossHud.classList.remove('hidden');
+      this.bossHud.classList.toggle('phase2', boss.phase2);
+      this.bossHud.classList.toggle('realm-boss', boss.isRealmBoss);
+      this.bossHudName.textContent = boss.name.toUpperCase();
+      this.bossHudSub.textContent = boss.subtitle;
+      this.bossHudSkill.textContent = `✦ ${boss.signatureAttack}`;
+      this.bossHudHp.textContent = `${boss.hp} / ${boss.maxHp}`;
+      this.bossHudFill.style.width = `${pct.toFixed(1)}%`;
+    } else {
+      this.bossHud.classList.add('hidden');
+      this.bossHud.classList.remove('phase2', 'realm-boss');
+    }
 
     // Wave 10 Realm Portal banner + directional edge arrow
     if (isPlaying && snapshot.realmPortalOpen) {
@@ -838,7 +932,11 @@ export class HudController {
     this.victoryScoreLabel.textContent = snapshot.score.toLocaleString();
     this.victoryBestLabel.textContent = snapshot.bestScore.toLocaleString();
     this.victoryTimeLabel.textContent = formatTime(snapshot.elapsedSeconds);
-    this.victoryLevelLabel.textContent = `LV ${snapshot.level}`;
+    this.victoryLevelLabel.textContent =
+      snapshot.ascensionCycle > 1
+        ? `ASC ${snapshot.ascensionCycle} • LV ${snapshot.level}`
+        : `LV ${snapshot.level}`;
+    this.victoryEndlessBtn.textContent = `Enter Endless Ascension ${snapshot.ascensionCycle + 1}`;
 
     this.victoryRealmsContainer.innerHTML = '';
     for (const biome of ACTIVE_BIOMES) {
@@ -847,6 +945,144 @@ export class HudController {
       badge.style.setProperty('--biome-accent', biome.accentHex);
       badge.textContent = `★ ${biome.name}`;
       this.victoryRealmsContainer.appendChild(badge);
+    }
+
+    this.renderRunTelemetry(
+      this.victoryTelemetry,
+      snapshot.runSummary,
+      snapshot.relics,
+    );
+  }
+
+  private closeShrineModal(): void {
+    if (!this.isShrineModalOpen) return;
+    this.isShrineModalOpen = false;
+    this.shrineModal.classList.add('hidden');
+  }
+
+  private renderRunTelemetry(
+    container: HTMLElement,
+    summary: RunSummary,
+    relics: RelicId[],
+  ): void {
+    container.innerHTML = '';
+    const stats: Array<{ label: string; value: string; highlight?: boolean }> = [
+      { label: 'Foes Slain', value: summary.kills.toLocaleString() },
+      { label: 'Bosses Felled', value: String(summary.bossesSlain) },
+      { label: 'Peak Combo', value: `${summary.peakCombo}×` },
+      {
+        label: 'Sunstone Essence',
+        value: `+${summary.essenceEarned} ✦`,
+        highlight: true,
+      },
+    ];
+
+    const row = document.createElement('div');
+    row.className = 'telemetry-row';
+    for (const item of stats) {
+      const chip = document.createElement('div');
+      chip.className = `telemetry-chip${item.highlight ? ' essence' : ''}`;
+      const lbl = document.createElement('span');
+      lbl.className = 'telemetry-label';
+      lbl.textContent = item.label;
+      const val = document.createElement('strong');
+      val.className = 'telemetry-value';
+      val.textContent = item.value;
+      chip.append(lbl, val);
+      row.appendChild(chip);
+    }
+    container.appendChild(row);
+
+    if (relics.length > 0) {
+      const relicRow = document.createElement('div');
+      relicRow.className = 'telemetry-relics';
+      for (const relicId of relics) {
+        const meta = RELIC_MAP[relicId];
+        if (!meta) continue;
+        const chip = document.createElement('span');
+        chip.className = 'upgrade-chip relic';
+        chip.textContent = `${meta.icon} ${meta.name}`;
+        relicRow.appendChild(chip);
+      }
+      container.appendChild(relicRow);
+    }
+  }
+
+  private renderShrineModal(meta: MetaProgress): void {
+    this.shrineEssenceValue.textContent = `✦ ${meta.essence.toLocaleString()}`;
+
+    this.shrineCareerStats.innerHTML = '';
+    const careerItems: Array<[string, string]> = [
+      ['Total Runs', meta.totalRuns.toLocaleString()],
+      ['Foes Slain', meta.totalKills.toLocaleString()],
+      ['Bosses Felled', meta.totalBossesSlain.toLocaleString()],
+      ['Realms Cleared', meta.realmsClearedTotal.toLocaleString()],
+      ['Max Ascension', `ASC ${meta.highestAscension}`],
+      ['Best Streak', `${meta.bestCombo}×`],
+    ];
+    for (const [label, value] of careerItems) {
+      const box = document.createElement('div');
+      box.className = 'shrine-stat';
+      const lbl = document.createElement('span');
+      lbl.className = 'shrine-stat-label';
+      lbl.textContent = label;
+      const val = document.createElement('strong');
+      val.className = 'shrine-stat-value';
+      val.textContent = value;
+      box.append(lbl, val);
+      this.shrineCareerStats.appendChild(box);
+    }
+
+    this.shrineBlessingsGrid.innerHTML = '';
+    for (const spec of SHRINE_BLESSINGS) {
+      const rank = meta.blessings[spec.id];
+      const nextCost = getNextBlessingCost(meta, spec.id);
+      const canAfford = nextCost !== null && meta.essence >= nextCost;
+
+      const card = document.createElement('div');
+      card.className = `shrine-card${rank >= spec.maxRank ? ' maxed' : ''}`;
+      card.style.setProperty('--accent', spec.accent);
+
+      const head = document.createElement('div');
+      head.className = 'shrine-card-head';
+      const titleWrap = document.createElement('div');
+      titleWrap.className = 'shrine-card-title-wrap';
+      const icon = document.createElement('span');
+      icon.className = 'shrine-card-icon';
+      icon.textContent = spec.icon;
+      const title = document.createElement('strong');
+      title.className = 'shrine-card-title';
+      title.textContent = spec.name;
+      titleWrap.append(icon, title);
+
+      const rankPill = document.createElement('span');
+      rankPill.className = 'shrine-rank-pill';
+      rankPill.textContent = `LV ${rank}/${spec.maxRank}`;
+      head.append(titleWrap, rankPill);
+
+      const desc = document.createElement('p');
+      desc.className = 'shrine-card-desc';
+      desc.textContent =
+        rank > 0
+          ? `${spec.effectSummary(rank)} — ${spec.description}`
+          : spec.description;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `shrine-buy-btn${canAfford ? ' affordable' : ''}`;
+      if (nextCost === null) {
+        btn.textContent = '★ MAXED';
+        btn.disabled = true;
+      } else {
+        btn.textContent = `Bless • ✦ ${nextCost}`;
+        btn.disabled = !canAfford;
+        btn.addEventListener('click', () => {
+          this.callbacks.onPurchaseBlessing(spec.id);
+        });
+      }
+
+      card.append(head, desc, btn);
+      this.shrineBlessingsGrid.appendChild(card);
     }
   }
 
@@ -1040,6 +1276,11 @@ export class HudController {
       return;
     }
 
+    if (event.code === 'Escape' && this.isShrineModalOpen) {
+      this.closeShrineModal();
+      return;
+    }
+
     if (event.code === 'Escape' || event.code === 'KeyP') {
       if (this.lastPhase === 'playing' || this.lastPhase === 'paused') {
         this.callbacks.onPauseToggle();
@@ -1054,6 +1295,9 @@ export class HudController {
 
     if (event.code === 'Space' || event.code === 'Enter') {
       if (event.target instanceof HTMLButtonElement) {
+        return;
+      }
+      if (this.isShrineModalOpen) {
         return;
       }
       const showcaseModal = document.getElementById('showcase-modal');
@@ -1074,7 +1318,7 @@ export class HudController {
         this.lastPhase === 'victory' &&
         performance.now() >= this.modalUnlockAt
       ) {
-        this.callbacks.onRestart();
+        this.callbacks.onEnterEndless();
       }
     }
   };

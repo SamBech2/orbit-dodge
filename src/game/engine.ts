@@ -47,6 +47,12 @@ import {
 } from './constants';
 import { InputController } from './input';
 import {
+  getShrineBonuses,
+  loadMetaProgress,
+  purchaseShrineBlessing,
+  recordCompletedRun,
+} from './meta';
+import {
   BIOME_APEX_EVOLUTIONS,
   RELIC_MAP,
   getBiomeUpgradesFor,
@@ -56,10 +62,14 @@ import {
 import { ArenaScene } from './scene';
 import type {
   BiomeId,
+  BossHudState,
   EliteAffix,
   EnemyKind,
   GamePhase,
+  MetaProgress,
   RelicId,
+  RunSummary,
+  ShrineBlessingId,
   UpgradeId,
   UpgradeOption,
 } from './types';
@@ -128,6 +138,13 @@ export class GameEngine {
   private unlockedBlazingChakrams = false;
   private unlockedBiomeApex = false;
   private totalRunKills = 0;
+  private runBossesSlain = 0;
+  private runRealmsCleared = 0;
+  private runPeakCombo = 0;
+  private lastEssenceEarned = 0;
+  private runRecorded = false;
+  private ascensionCycle = 1;
+  private metaProgress: MetaProgress;
   private elitesSlainInRealm = 0;
   private eliteRelicChestsThisRealm = 0;
 
@@ -162,6 +179,8 @@ export class GameEngine {
     this.showcase = new CharacterShowcase();
     this.bestScore = this.loadBestScore();
     this.clearedBiomes = loadClearedBiomes();
+    this.metaProgress = loadMetaProgress();
+    this.player.setShrineBonuses(getShrineBonuses(this.metaProgress));
 
     // Boot directly onto the randomly rolled starting biome backdrop
     this.applyBiome(this.currentBiome, false);
@@ -178,6 +197,14 @@ export class GameEngine {
       onRestart: () => {
         this.audio.unlock();
         this.startRun();
+      },
+      onEnterEndless: () => {
+        this.audio.unlock();
+        this.enterEndlessAscension();
+      },
+      onPurchaseBlessing: (id) => {
+        this.audio.unlock();
+        this.handlePurchaseBlessing(id);
       },
       onPauseToggle: () => this.togglePause(),
       onReturnToMenu: () => this.returnToMainMenu(),
@@ -297,7 +324,11 @@ export class GameEngine {
     };
     this.beacon.setBiomeTheme(config.atmosphere.beaconColor);
     this.interactables.setBiome(config);
-    this.enemies.setBiome(config.id, this.biomeStageIndex);
+    this.enemies.setBiome(
+      config.id,
+      this.biomeStageIndex,
+      this.ascensionCycle,
+    );
     if (carryOverBuild) {
       this.player.carryOverRankAndSwapBiome(config);
     } else {
@@ -327,6 +358,75 @@ export class GameEngine {
     this.playerInBeacon = false;
   }
 
+  private handlePurchaseBlessing(id: ShrineBlessingId): void {
+    const result = purchaseShrineBlessing(this.metaProgress, id);
+    if (!result.purchased) return;
+    this.metaProgress = result.updated;
+    this.player.setShrineBonuses(getShrineBonuses(this.metaProgress));
+    this.audio.playLevelUp();
+    this.syncHud();
+  }
+
+  private recordRunProgressIfNeeded(): void {
+    if (this.runRecorded) return;
+    this.runRecorded = true;
+    const { updated, essenceEarned } = recordCompletedRun(
+      this.metaProgress,
+      {
+        kills: this.totalRunKills,
+        bossesSlain: this.runBossesSlain,
+        realmsCleared: this.runRealmsCleared,
+        peakCombo: this.runPeakCombo,
+        ascensionCycle: this.ascensionCycle,
+      },
+      this.score,
+    );
+    this.metaProgress = updated;
+    this.lastEssenceEarned = essenceEarned;
+  }
+
+  private getCurrentRunSummary(): RunSummary {
+    return {
+      kills: this.totalRunKills,
+      bossesSlain: this.runBossesSlain,
+      realmsCleared: this.runRealmsCleared,
+      peakCombo: this.runPeakCombo,
+      ascensionCycle: this.ascensionCycle,
+      essenceEarned: this.lastEssenceEarned,
+    };
+  }
+
+  private enterEndlessAscension(): void {
+    if (this.phase !== 'victory') return;
+    this.ascensionCycle += 1;
+    this.runRecorded = false;
+    this.lastEssenceEarned = 0;
+    this.biomeStageIndex = 0;
+    this.runBiomeOrder = this.rollFreshBiomeOrder(this.currentBiome.id);
+    const next = this.runBiomeOrder[0];
+
+    this.level = 1;
+    this.xp = 0;
+    this.xpToNext = 45;
+    this.pendingUpgrades = 0;
+    this.unlockedSolarRain = false;
+    this.unlockedBlazingChakrams = false;
+    this.unlockedBiomeApex = false;
+    this.resetUpgradeModalCharges();
+
+    this.applyBiome(next, true);
+    this.phase = 'playing';
+    this.input.setEnabled(true);
+    this.lastTimestamp = performance.now();
+    this.arena.snapCameraTo(0, 0);
+    this.hud.showWaveToast(
+      `ENDLESS ASCENSION ${this.ascensionCycle} • ${next.name.toUpperCase()}!`,
+      true,
+    );
+    this.audio.playPortalOpen();
+    this.syncHud();
+  }
+
   private advanceToNextBiome(): void {
     if (this.phase !== 'biomeClear') return;
     const next = this.getNextRunBiome();
@@ -335,6 +435,7 @@ export class GameEngine {
         this.bestScore = this.score;
         this.saveBestScore(this.bestScore);
       }
+      this.recordRunProgressIfNeeded();
       this.phase = 'victory';
       this.input.setEnabled(false);
       this.syncHud();
@@ -375,15 +476,22 @@ export class GameEngine {
       this.runBiomeOrder = createShuffledBiomeOrder(this.manualStartBiome);
     }
     this.hasStartedOnce = true;
+    this.ascensionCycle = 1;
     this.biomeStageIndex = 0;
     this.currentBiome = this.runBiomeOrder[0];
 
+    this.player.setShrineBonuses(getShrineBonuses(this.metaProgress));
     this.applyBiome(this.currentBiome, false);
     this.player.reset();
     this.player.setBiome(this.currentBiome);
 
     this.volcanicKillCounter = 0;
     this.totalRunKills = 0;
+    this.runBossesSlain = 0;
+    this.runRealmsCleared = 0;
+    this.runPeakCombo = 0;
+    this.lastEssenceEarned = 0;
+    this.runRecorded = false;
     this.elitesSlainInRealm = 0;
     this.eliteRelicChestsThisRealm = 0;
     this.totalRunSeconds = 0;
@@ -553,7 +661,8 @@ export class GameEngine {
   }
 
   private resetUpgradeModalCharges(): void {
-    this.rerollsLeft = REROLLS_PER_REALM;
+    const shrine = getShrineBonuses(this.metaProgress);
+    this.rerollsLeft = REROLLS_PER_REALM + shrine.extraRerolls;
     this.banishesLeft = BANISHES_PER_REALM;
     this.banishedUpgrades.clear();
     this.currentUpgradeOptions = [];
@@ -726,6 +835,7 @@ export class GameEngine {
       this.bestScore = this.score;
       this.saveBestScore(this.bestScore);
     }
+    this.recordRunProgressIfNeeded();
     this.syncHud();
   }
 
@@ -918,7 +1028,11 @@ export class GameEngine {
           this.bestScore = this.score;
           this.saveBestScore(this.bestScore);
         }
-        this.phase = this.getNextRunBiome() ? 'biomeClear' : 'victory';
+        const hasNextRealm = this.getNextRunBiome() !== null;
+        if (!hasNextRealm) {
+          this.recordRunProgressIfNeeded();
+        }
+        this.phase = hasNextRealm ? 'biomeClear' : 'victory';
         this.syncHud();
         return;
       }
@@ -1253,12 +1367,29 @@ export class GameEngine {
         },
         onWarlordSummon: (sx, sz) => {
           this.audio.playWave(true);
-          this.arena.addShake(0.35);
+          this.arena.addShake(0.42);
           this.hud.showWaveToast(
-            `${this.currentBiome.bossName.toUpperCase()} SUMMONS PACK!`,
+            `${this.currentBiome.bossName.toUpperCase()} — PHASE II ENRAGED!`,
             true,
           );
+          this.spawnWorldPopup(sx, 2.8, sz, 'PHASE II!', 'gold');
           this.enemies.queuePackAt('jackal', this.wave, sx, sz, 3);
+        },
+        onBossVortexPull: (bx, bz, stepDt) => {
+          const dx = bx - this.player.position.x;
+          const dz = bz - this.player.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 1.8 && dist < 15.5) {
+            const pullSpeed = 4.2 * (1 - dist / 16.5);
+            this.player.applyExternalPull(
+              (dx / dist) * pullSpeed * stepDt,
+              (dz / dist) * pullSpeed * stepDt,
+            );
+          }
+        },
+        onBossVolley: (_biomeId, phase2) => {
+          this.audio.playSniperFire();
+          this.arena.addShake(phase2 ? 0.38 : 0.24);
         },
         onVenomTick: (enemy, damage) => {
           const ex = enemy.x;
@@ -1371,17 +1502,25 @@ export class GameEngine {
       if (collected.hasGold && this.player.hasRelic('stormMagnet')) {
         this.player.triggerSpeedSurge(1.8);
       }
+      const shrine = getShrineBonuses(this.metaProgress);
+      const ascScoreMult = 1 + (this.ascensionCycle - 1) * 0.5;
       const scoreMultiplier =
         (this.playerInBeacon ? BEACON_SCORE_MULTIPLIER : 1) *
-        this.getComboMultiplier();
-      const gainedScore = collected.score * scoreMultiplier;
+        this.getComboMultiplier() *
+        ascScoreMult *
+        shrine.xpAndScoreMult;
+      const gainedScore = Math.round(collected.score * scoreMultiplier);
+      const gainedXp = Math.max(
+        1,
+        Math.round(collected.xp * shrine.xpAndScoreMult),
+      );
       this.score += gainedScore;
-      this.xp += collected.xp;
+      this.xp += gainedXp;
       this.spawnWorldPopup(
         this.player.position.x,
         1.55,
         this.player.position.z,
-        collected.hasMega ? `MEGA XP +${collected.xp}!` : `+${collected.xp} XP`,
+        collected.hasMega ? `MEGA XP +${gainedXp}!` : `+${gainedXp} XP`,
         collected.hasGold || collected.hasMega ? 'gold' : 'xp',
       );
       if (this.xp >= this.xpToNext) {
@@ -2060,6 +2199,9 @@ export class GameEngine {
 
     // Ramp kill-streak combo & ignite Sunstone Fever at 12+ streak
     this.comboCount += 1;
+    if (this.comboCount > this.runPeakCombo) {
+      this.runPeakCombo = this.comboCount;
+    }
     this.comboTimer = COMBO_DECAY_SECONDS;
     if (!this.feverActive && this.comboCount >= FEVER_COMBO_THRESHOLD) {
       this.feverActive = true;
@@ -2068,6 +2210,8 @@ export class GameEngine {
       this.hud.showWaveToast('SUNSTONE FEVER! +30% FIRE RATE', true);
     }
 
+    const shrine = getShrineBonuses(this.metaProgress);
+    const ascScoreMult = 1 + (this.ascensionCycle - 1) * 0.5;
     const totalMult =
       (this.playerInBeacon ? BEACON_SCORE_MULTIPLIER : 1) *
       this.getComboMultiplier();
@@ -2076,13 +2220,16 @@ export class GameEngine {
       kind === 'juggernaut' || kind === 'scorpion' || kind === 'warlord';
     this.audio.playKill(heavy);
     if (kind === 'warlord') {
+      this.runBossesSlain += 1;
       this.arena.addShake(0.55);
       this.hitstopTimer = 0.045;
     } else if (kind === 'juggernaut' || kind === 'scorpion') {
       this.arena.addShake(0.22);
     }
 
-    const gained = baseScore * totalMult;
+    const gained = Math.round(
+      baseScore * totalMult * ascScoreMult * shrine.xpAndScoreMult,
+    );
     this.score += gained;
     this.spawnWorldPopup(
       x,
@@ -2102,6 +2249,7 @@ export class GameEngine {
 
     if (isRealmBoss && !this.wave10BossDefeated) {
       this.wave10BossDefeated = true;
+      this.runRealmsCleared += 1;
       this.clearedBiomes = markBiomeCleared(this.currentBiome.id);
       const next = this.getNextRunBiome();
       const portalColor = next
@@ -2184,6 +2332,28 @@ export class GameEngine {
     );
 
     const nextBiome = this.getNextRunBiome();
+    const bossEntity =
+      this.phase === 'playing' ? this.enemies.getActiveBoss() : null;
+    const activeBoss: BossHudState | null = bossEntity
+      ? {
+          name: this.currentBiome.bossName,
+          subtitle: bossEntity.isRealmBoss
+            ? bossEntity.hp <= bossEntity.maxHp * 0.5
+              ? 'REALM LORD • PHASE II ENRAGED'
+              : 'WAVE 10 REALM LORD'
+            : bossEntity.hp <= bossEntity.maxHp * 0.5
+              ? 'MINI-BOSS • PHASE II'
+              : 'WAVE 5 MINI-BOSS',
+          hp: Math.max(0, Math.ceil(bossEntity.hp)),
+          maxHp: Math.max(1, Math.ceil(bossEntity.maxHp)),
+          phase2: bossEntity.hp <= bossEntity.maxHp * 0.5,
+          isRealmBoss: bossEntity.isRealmBoss,
+          signatureAttack: this.enemies.getBossSignatureAttackName(
+            this.currentBiome.id,
+          ),
+        }
+      : null;
+
     this.hud.render({
       phase: this.phase,
       hp: this.player.hp,
@@ -2222,6 +2392,8 @@ export class GameEngine {
         this.wave10BossSpawned &&
         !this.wave10BossDefeated &&
         this.enemies.hasActiveRealmBoss(),
+      activeBoss,
+      ascensionCycle: this.ascensionCycle,
       realmPortalOpen: this.portal.active,
       portalScreenPos,
       aegisVisible: aegis.visible,
@@ -2237,6 +2409,8 @@ export class GameEngine {
         this.phase === 'playing' ? this.arenaEnv.zoneBadge : null,
       arenaZoneDanger: this.arenaEnv.zoneDanger,
       clearedBiomes: this.clearedBiomes,
+      metaProgress: this.metaProgress,
+      runSummary: this.getCurrentRunSummary(),
     });
   }
 

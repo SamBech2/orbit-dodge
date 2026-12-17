@@ -199,6 +199,49 @@ export interface WeaponEvolutions {
   biomeApex: boolean;
 }
 
+export type ShrineBlessingId =
+  | 'merchantsDice'
+  | 'solarEdge'
+  | 'sandsOfSwiftness'
+  | 'sunstoneFortune';
+
+export interface ShrineBonuses {
+  extraRerolls: number;
+  bonusCritChance: number;
+  speedAndDashMult: number;
+  xpAndScoreMult: number;
+}
+
+export interface MetaProgress {
+  essence: number;
+  totalRuns: number;
+  totalKills: number;
+  totalBossesSlain: number;
+  realmsClearedTotal: number;
+  highestAscension: number;
+  bestCombo: number;
+  blessings: Record<ShrineBlessingId, number>;
+}
+
+export interface RunSummary {
+  kills: number;
+  bossesSlain: number;
+  realmsCleared: number;
+  peakCombo: number;
+  ascensionCycle: number;
+  essenceEarned: number;
+}
+
+export interface BossHudState {
+  name: string;
+  subtitle: string;
+  hp: number;
+  maxHp: number;
+  phase2: boolean;
+  isRealmBoss: boolean;
+  signatureAttack: string;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   hp: number;
@@ -233,6 +276,8 @@ export interface HudSnapshot {
   nextBiomeId: BiomeId | null;
   randomBiomeOrder: boolean;
   wave10BossActive: boolean;
+  activeBoss: BossHudState | null;
+  ascensionCycle: number;
   realmPortalOpen: boolean;
   portalScreenPos: ScreenPoint | null;
   aegisVisible: boolean;
@@ -246,4 +291,6 @@ export interface HudSnapshot {
   arenaZoneBadge: string | null;
   arenaZoneDanger: boolean;
   clearedBiomes: BiomeId[];
+  metaProgress: MetaProgress;
+  runSummary: RunSummary;
 }
